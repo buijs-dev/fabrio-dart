@@ -1,0 +1,23 @@
+name: fabrio_dart_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+# The packages arrive slice by slice on the way to 1.0.0 (see the README). Slice 0 holds the contract frontend and
+# the IR of the generator.
+workspace:
+  - packages/fabrio_generator
+
+dev_dependencies:
+  lints: ^6.0.0
+
+# The Rialto generator library (rialto-dart) goes to pub.dev after 1.0.0; until then it comes from git. The ref is
+# develop, or the branch of the same slice while that is not merged yet. Overrides apply to the whole workspace; a
+# pubspec_overrides.yaml (gitignored) replaces them, for example with a path to a local checkout.
+dependency_overrides:
+  rialto_generator:
+    git:
+      url: https://github.com/buijs-dev/rialto-dart
+      ref: develop
+      path: packages/rialto_generator

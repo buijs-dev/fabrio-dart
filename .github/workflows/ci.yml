@@ -1,0 +1,22 @@
+name: CI
+
+# Format, analysis and tests (tool/ci.sh). The workspace takes rialto_generator from git (dependency_overrides in
+# pubspec.yaml).
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: tool/ci.sh
