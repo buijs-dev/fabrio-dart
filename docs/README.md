@@ -33,5 +33,5 @@ Run everything from the workspace root.
 
 | Command | What it does |
 |---|---|
-| `dart pub get` | resolves the workspace, with `rialto_generator` from `../../rialto/rialto-dart` |
+| `dart pub get` | resolves the workspace, with `rialto_generator` from git (or a path in `pubspec_overrides.yaml`) |
 | `tool/ci.sh` | all CI checks, in order: format, analyze, every package's tests |

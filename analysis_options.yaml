@@ -14,3 +14,5 @@ linter:
 
 formatter:
   page_width: 120
+  # A trailing comma keeps an argument or parameter list split, one per line, such as the parameters of a constructor.
+  trailing_commas: preserve

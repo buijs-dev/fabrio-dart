@@ -38,13 +38,15 @@ The runtime packages, the optional libraries and the example apps arrive with th
 ## Building and testing
 
 The generator reads a contract with `rialto_generator`, the generator library of
-[rialto-dart](https://github.com/buijs-dev/rialto-dart). It is not published yet: the workspace takes it as a path
-dependency, from a checkout at `../../rialto/rialto-dart`:
+[rialto-dart](https://github.com/buijs-dev/rialto-dart). It goes to pub.dev after 1.0.0; until then the
+`dependency_overrides` of the root `pubspec.yaml` take it from git: from `develop`, or from the branch of the same
+slice while that is not merged yet.
 
-```text
-<root>/
-  fabrio/fabrio-dart/    this repository
-  rialto/rialto-dart/    buijs-dev/rialto-dart, on the branch of the same slice
+To build against a local checkout of rialto-dart instead, add a `pubspec_overrides.yaml` (gitignored) to the root:
+
+```yaml
+dependency_overrides:
+  rialto_generator: {path: ../../rialto/rialto-dart/packages/rialto_generator}
 ```
 
 ```sh

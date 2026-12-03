@@ -12,6 +12,7 @@
 import 'package:rialto_generator/rialto_generator.dart';
 
 import '../problems.dart';
+import 'contract_terms.dart';
 import 'ir.dart';
 
 /// Reads what a client needs from a Rialto contract and the documents of its sources.
@@ -28,13 +29,18 @@ import 'ir.dart';
 /// - `<source>.suffix`: appended to its type names; required when the app calls several sources;
 /// - `<source>.basePath`: the path before the operation paths; default the path of the first server URL.
 final class ContractFrontend {
-  ContractFrontend(this.contract, this.sources, this.problems, {this.options = const {}});
-
   /// A contract that is validated and bundled.
   final Contract contract;
   final Sources sources;
   final Problems problems;
   final Map<String, String> options;
+
+  ContractFrontend({
+    required this.contract,
+    required this.sources,
+    required this.problems,
+    this.options = const {},
+  });
 
   ClientIR read() {
     final selected = _selectedSources();
@@ -44,35 +50,42 @@ final class ContractFrontend {
         apis.add(api);
       }
     }
-    return ClientIR(name: '${contract.info['name'] ?? 'app'}', apis: apis);
+
+    final name = contract.info.string(Key.name) ?? defaultClientName;
+    return ClientIR(name: name, apis: apis);
   }
 
-  // Sources
-
   List<String> _selectedSources() {
-    final openApi = {
-      for (final MapEntry(:key, :value) in contract.sources.entries)
-        if (asMap(value)['kind'] == 'openapi') key: asMap(value),
-    };
-    final option = options['sources'];
+    final openApi = <String, JsonObject>{};
+    for (final name in contract.sources.keys) {
+      final source = contract.sources.object(name);
+      if (source.string(Key.kind) == Value.openApi) {
+        openApi[name] = source;
+      }
+    }
+
+    final option = options[Option.sources];
     if (option == null) {
       return [
         for (final MapEntry(:key, :value) in openApi.entries)
-          if (value['status'] != 'deprecated') key,
+          if (value.string(Key.status) != Value.deprecated) key,
       ];
     }
+
     final names = {
       for (final name in option.split(','))
         if (name.trim().isNotEmpty) name.trim(),
     };
+
     for (final name in names) {
       if (!openApi.containsKey(name)) {
         problems.error(
-          'the option sources names "$name", which is not an OpenAPI source of the contract',
-          pointer: '/sources',
+          message: 'the option ${Option.sources} names "$name", which is not an OpenAPI source of the contract',
+          pointer: '/${Key.sources}',
         );
       }
     }
+
     // In contract order, as the IR has them, whatever the order of the option; a name given twice is called once.
     return [
       for (final name in openApi.keys)
@@ -82,33 +95,35 @@ final class ContractFrontend {
 
   ApiIR? _api(String source, int count) {
     final loaded = sources.loaded[source];
-    final root = loaded is DocumentSource ? loaded.document.root : null;
-    if (root is! Map<String, Object?>) {
-      problems.error('the OpenAPI source "$source" could not be read', pointer: '/sources/$source');
+    if (loaded is! DocumentSource) {
+      problems.error(message: 'the OpenAPI source "$source" could not be read', pointer: '/${Key.sources}/$source');
       return null;
     }
-    if (count > 1 && !options.containsKey('$source.suffix')) {
+
+    if (count > 1 && !options.containsKey(Option.suffix(source))) {
       problems.error(
-        'the app calls several OpenAPI sources, so "$source" needs a suffix for its type names',
-        pointer: '/sources/$source',
-        hint: 'set the option $source.suffix, for example $source.suffix=${_pascal(source)}',
+        message: 'the app calls several OpenAPI sources, so "$source" needs a suffix for its type names',
+        pointer: '/${Key.sources}/$source',
+        hint: 'set the option ${Option.suffix(source)}, for example ${Option.suffix(source)}=${_pascal(source)}',
       );
       return null;
     }
+
     return ApiIR(
       source: source,
-      suffix: options['$source.suffix'] ?? '',
-      basePath: options['$source.basePath'] ?? _basePath(root),
+      suffix: options[Option.suffix(source)] ?? '',
+      basePath: options[Option.basePath(source)] ?? _basePath(loaded.document.root),
     );
   }
 
-  static String _basePath(Map<String, Object?> root) {
-    final servers = root['servers'];
-    if (servers is! List || servers.isEmpty) {
+  static String _basePath(JsonObject root) {
+    final servers = root.list(OpenApiKey.servers);
+    final first = servers.isEmpty ? null : servers.first;
+    if (first is! Map<String, Object?>) {
       return '';
     }
-    final url = Uri.tryParse('${asMap(servers.first)['url'] ?? ''}');
-    final path = url?.path ?? '';
+
+    final path = Uri.tryParse(JsonObject(first).string(OpenApiKey.url) ?? '')?.path ?? '';
     return path.endsWith('/') ? path.substring(0, path.length - 1) : path;
   }
 

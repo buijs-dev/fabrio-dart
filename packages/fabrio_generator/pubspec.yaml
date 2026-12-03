@@ -9,8 +9,8 @@ environment:
 resolution: workspace
 
 dependencies:
-  # The Rialto generator library: until it is published, the workspace root overrides it with a path dependency.
-  rialto_generator: ^0.1.0
+  # The Rialto generator library: until it is published, the workspace root overrides it with a git dependency.
+  rialto_generator: ^1.0.0
 
 dev_dependencies:
   coverage: ^1.16.0

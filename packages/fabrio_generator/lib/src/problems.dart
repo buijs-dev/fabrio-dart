@@ -16,12 +16,17 @@ enum Severity { error, warning }
 
 /// A problem the generator finds in a contract: one it cannot generate, or reports while generating.
 final class Problem {
-  const Problem(this.severity, this.message, this.location, {this.hint});
-
   final Severity severity;
   final String message;
   final Location location;
   final String? hint;
+
+  const Problem({
+    required this.severity,
+    required this.message,
+    required this.location,
+    this.hint,
+  });
 
   @override
   String toString() {
@@ -35,35 +40,42 @@ final class Problem {
 /// In slice 10 the generator reports them through `rialto_generator`, as `RIALTO-G006`; until then they are a list
 /// of their own.
 final class Problems {
-  /// Pointers into the contract are located in [contract], the contract document.
-  Problems(LocatedDocument contract, Sources sources) : this.at(contract.locate, sources);
-
-  /// Pointers into the contract are located by [contractAt]: also for a contract that arrives as JSON, without its
-  /// document.
-  Problems.at(Location Function(String pointer) contractAt, this.sources) : _contractAt = contractAt;
-
   final Sources sources;
   final Location Function(String pointer) _contractAt;
   final _items = <Problem>[];
+
+  /// Pointers into the contract are located in [contract], the contract document.
+  Problems(
+    LocatedDocument contract,
+    Sources sources,
+  ) : this.at(contract.locate, sources);
+
+  /// Pointers into the contract are located by [contractAt]: also for a contract that arrives as JSON, without its
+  /// document.
+  Problems.at(
+    Location Function(String pointer) contractAt,
+    this.sources,
+  ) : _contractAt = contractAt;
 
   List<Problem> get all => List.unmodifiable(_items);
 
   bool get hasErrors => _items.any((it) => it.severity == Severity.error);
 
   /// [source] null: [pointer] is in the contract; else in that source's document.
-  void error(String message, {String? source, required String pointer, String? hint}) =>
-      _items.add(Problem(Severity.error, message, _locate(source, pointer), hint: hint));
+  void error({required String message, String? source, required String pointer, String? hint}) =>
+      _items.add(Problem(severity: Severity.error, message: message, location: _locate(source, pointer), hint: hint));
 
-  void warning(String message, {String? source, required String pointer, String? hint}) =>
-      _items.add(Problem(Severity.warning, message, _locate(source, pointer), hint: hint));
+  void warning({required String message, String? source, required String pointer, String? hint}) =>
+      _items.add(Problem(severity: Severity.warning, message: message, location: _locate(source, pointer), hint: hint));
 
   Location _locate(String? source, String pointer) {
     if (source == null) {
       return _contractAt(pointer);
     }
+
     return switch (sources.loaded[source]) {
       DocumentSource(:final document) => document.locate(pointer),
-      null => Location(source, pointer: pointer),
+      null => Location(file: source, pointer: pointer),
     };
   }
 }

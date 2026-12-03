@@ -15,25 +15,26 @@ import 'package:fabrio_generator/fabrio_generator.dart';
 import 'package:rialto_generator/rialto_generator.dart';
 import 'package:test/test.dart';
 
+import 'documents.dart';
+
 const fixtures = 'test/fixtures';
 const sourcesContract = '$fixtures/sources/sources.rialto.yaml';
 
 /// Reads the bundled contract [file] and the documents of its sources next to it, as the `rialto` command line hands
 /// them to a generator, with [options].
 ({ClientIR ir, List<Problem> problems}) read(String file, [Map<String, String> options = const {}]) {
-  final document = LocatedDocument.read(file);
-  final contract = Contract(asMap(document.root));
+  final contractDocument = document(file);
+  final contract = Contract(contractDocument.root);
   final directory = File(file).parent.path;
   final sources = Sources({
-    for (final MapEntry(key: name, :value) in contract.sources.entries)
+    for (final name in contract.sources.keys)
       name: DocumentSource(
-        name,
-        '$directory/${asMap(value)['path']}',
-        LocatedDocument.read('$directory/${asMap(value)['path']}'),
+        name: name,
+        document: document('$directory/${contract.sources.object(name).string('path')}'),
       ),
   });
-  final problems = Problems(document, sources);
-  final ir = ContractFrontend(contract, sources, problems, options: options).read();
+  final problems = Problems(contractDocument, sources);
+  final ir = ContractFrontend(contract: contract, sources: sources, problems: problems, options: options).read();
   return (ir: ir, problems: problems.all);
 }
 
@@ -139,17 +140,19 @@ void main() {
 
   group('the base path, from the first server URL', () {
     String basePath(String servers) {
-      final document = LocatedDocument.parse('openapi: 3.1.0\n$servers\npaths: {}\n', 'openapi.yaml');
-      final sources = Sources({'api': DocumentSource('api', document.file, document)});
-      final contract = Contract({
-        'rialto': '1.0.0',
-        'info': {'name': 'json', 'version': '1.0.0'},
-        'sources': {
-          'api': {'kind': 'openapi', 'path': 'openapi.yaml', 'version': '1.0.0', 'status': 'current'},
-        },
-      });
-      final problems = Problems.at(Location.new, sources);
-      final ir = ContractFrontend(contract, sources, problems).read();
+      final openApi = document('openapi.yaml', text: 'openapi: 3.1.0\n$servers\npaths: {}\n');
+      final sources = Sources({'api': DocumentSource(name: 'api', document: openApi)});
+      final contract = Contract(
+        const JsonObject({
+          'rialto': '1.0.0',
+          'info': {'name': 'json', 'version': '1.0.0'},
+          'sources': {
+            'api': {'kind': 'openapi', 'path': 'openapi.yaml', 'version': '1.0.0', 'status': 'current'},
+          },
+        }),
+      );
+      final problems = Problems.at((pointer) => Location(file: pointer), sources);
+      final ir = ContractFrontend(contract: contract, sources: sources, problems: problems).read();
       expect(problems.all, isEmpty);
       return ir.apis.single.basePath;
     }
@@ -169,47 +172,54 @@ void main() {
     });
   });
 
-  test('a source document that is no mapping is reported, not read', () {
-    final document = LocatedDocument.parse('- not an OpenAPI document\n', 'list.yaml');
-    final sources = Sources({'api': DocumentSource('api', document.file, document)});
-    final contract = Contract({
-      'rialto': '1.0.0',
-      'info': {'version': '1.0.0'},
-      'sources': {
-        'api': {'kind': 'openapi', 'path': 'list.yaml', 'version': '1.0.0', 'status': 'current'},
-      },
-    });
-    final problems = Problems.at(Location.new, sources);
-    final ir = ContractFrontend(contract, sources, problems).read();
-    // Without info.name, which only a contract that skipped validation lacks, the client is named app.
-    expect(ir.name, 'app');
-    expect(ir.apis, isEmpty);
-    expect(problems.hasErrors, isTrue);
-    expect(problems.all.single.message, 'the OpenAPI source "api" could not be read');
+  test('without info.name, which only a contract that skipped validation lacks, the client is named app', () {
+    final contract = Contract(
+      const JsonObject({
+        'rialto': '1.0.0',
+        'info': {'version': '1.0.0'},
+      }),
+    );
+    const sources = Sources({});
+    expect(
+      ContractFrontend(
+        contract: contract,
+        sources: sources,
+        problems: Problems.at((pointer) => Location(file: pointer), sources),
+      ).read().name,
+      'app',
+    );
   });
 
   test('a contract that arrives as JSON reads the same, located by the caller', () {
-    final document = LocatedDocument.read('$fixtures/sources/openapi-v1.yaml');
-    final contract = Contract({
-      'rialto': '1.0.0',
-      'info': {'name': 'json', 'version': '1.0.0'},
-      'sources': {
-        'api': {'kind': 'openapi', 'path': 'openapi.yaml', 'version': '1.0.0', 'status': 'current'},
-        'gone': {'kind': 'openapi', 'path': 'gone.yaml', 'version': '1.0.0', 'status': 'current'},
-      },
-    });
-    final sources = Sources({'api': DocumentSource('api', document.file, document)});
-    final problems = Problems.at((pointer) => Location('contract.json', pointer: pointer), sources);
-    final ir = ContractFrontend(contract, sources, problems, options: const {'sources': 'gone'}).read();
+    final openApi = document('$fixtures/sources/openapi-v1.yaml');
+    final contract = Contract(
+      const JsonObject({
+        'rialto': '1.0.0',
+        'info': {'name': 'json', 'version': '1.0.0'},
+        'sources': {
+          'api': {'kind': 'openapi', 'path': 'openapi.yaml', 'version': '1.0.0', 'status': 'current'},
+          'gone': {'kind': 'openapi', 'path': 'gone.yaml', 'version': '1.0.0', 'status': 'current'},
+        },
+      }),
+    );
+    final sources = Sources({'api': DocumentSource(name: 'api', document: openApi)});
+    final problems = Problems.at((pointer) => Location(file: 'contract.json', pointer: pointer), sources);
+    final ir = ContractFrontend(
+      contract: contract,
+      sources: sources,
+      problems: problems,
+      options: const {'sources': 'gone'},
+    ).read();
     expect(ir.name, 'json');
     expect(ir.apis, isEmpty);
+    expect(problems.hasErrors, isTrue);
     expect(problems.all.single.message, 'the OpenAPI source "gone" could not be read');
     expect(problems.all.single.location.toString(), 'contract.json #/sources/gone');
 
     final api = ContractFrontend(
-      contract,
-      sources,
-      Problems.at(Location.new, sources),
+      contract: contract,
+      sources: sources,
+      problems: Problems.at((pointer) => Location(file: pointer), sources),
       options: const {'sources': 'api'},
     ).read();
     expect(api.apis, [const ApiIR(source: 'api', suffix: '', basePath: '/v1')]);

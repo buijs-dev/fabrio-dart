@@ -1,4 +1,4 @@
-# fabrio_generator
+# Fabrio Generator
 
 The client generator of Fabrio: in the end, the Dart client and Flutter views of a
 [Rialto contract](https://github.com/buijs-dev/rialto-spec), on the runtime packages of Fabrio.
@@ -19,11 +19,22 @@ import 'package:fabrio_generator/fabrio_generator.dart';
 import 'package:rialto_generator/rialto_generator.dart';
 
 void main() {
-  final document = LocatedDocument.read('build/shipment.bundled.yaml');
-  final openApi = LocatedDocument.read('openapi.yaml');
-  final sources = Sources({'api': DocumentSource('api', openApi.file, openApi)});
+  final read = readDocument('build/shipment.bundled.yaml');
+  final readApi = readDocument('openapi.yaml');
+  if (read is! ReadDocument || readApi is! ReadDocument) {
+    [read, readApi].whereType<UnreadableDocument>().forEach(print);
+    return;
+  }
+
+  final document = read.document;
+  final sources = Sources({'api': DocumentSource(name: 'api', document: readApi.document)});
   final problems = Problems(document, sources);
-  final ir = ContractFrontend(Contract(asMap(document.root)), sources, problems, options: {'sources': 'api'}).read();
+  final ir = ContractFrontend(
+    contract: Contract(document.root),
+    sources: sources,
+    problems: problems,
+    options: {'sources': 'api'},
+  ).read();
   print('${ir.name} calls ${ir.apis.map((api) => api.source).join(', ')}');
   problems.all.forEach(print);
 }

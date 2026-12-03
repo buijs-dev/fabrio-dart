@@ -21,8 +21,6 @@ library;
 
 /// One OpenAPI source the app calls (`sources.<name>`, contract: Sources and references).
 final class ApiIR {
-  const ApiIR({required this.source, required this.suffix, required this.basePath});
-
   /// The name under `sources`, such as `api`.
   final String source;
 
@@ -31,6 +29,12 @@ final class ApiIR {
 
   /// The path of the first server URL, such as `/v2`; empty without one.
   final String basePath;
+
+  const ApiIR({
+    required this.source,
+    required this.suffix,
+    required this.basePath,
+  });
 
   @override
   bool operator ==(Object other) =>
@@ -45,11 +49,14 @@ final class ApiIR {
 
 /// Everything the renderers need of the contract.
 final class ClientIR {
-  const ClientIR({required this.name, required this.apis});
-
   /// `info.name` of the contract, such as `shipment`: names the API classes (`ShipmentApi`).
   final String name;
 
   /// The OpenAPI sources the app calls, in contract order.
   final List<ApiIR> apis;
+
+  const ClientIR({
+    required this.name,
+    required this.apis,
+  });
 }
