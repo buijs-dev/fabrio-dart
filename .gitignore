@@ -1,7 +1,9 @@
 .dart_tool/
 build/
+coverage/
 pubspec.lock
 pubspec_overrides.yaml
 .packages
 *.iml
 .idea/
+/.rialto-spec/

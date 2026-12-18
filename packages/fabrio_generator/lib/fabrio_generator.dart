@@ -9,11 +9,9 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-/// The client generator of Fabrio. Slice 0 holds its first stage: a Rialto contract to the client IR
-/// ([ContractFrontend], [ClientIR]), at the level of the contract format. The profiles add to the IR one slice each;
-/// the planners, the renderers and the generator itself (with `rialto_generator`) follow in their slices.
+/// The client generator of Fabrio: a Rialto contract and the documents of its sources to Dart.
 library;
 
-export 'src/contract/contract_frontend.dart';
-export 'src/contract/ir.dart';
-export 'src/problems.dart';
+export 'src/emit/generated_file.dart' show GeneratedFile, GeneratedFormatter;
+export 'src/pipeline/generator.dart' show FabrioGenerator;
+export 'src/pipeline/problem.dart' show Problem, ProblemSeverity, Problems;

@@ -1,0 +1,292 @@
+// Copyright (c) 2021 - 2026 Buijs Software
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'email.dart';
+import 'temporal/instant.dart';
+import 'temporal/iso_duration.dart';
+import 'temporal/local_date.dart';
+import 'temporal/local_date_time.dart';
+import 'temporal/local_time.dart';
+import 'temporal/offset_date_time.dart';
+import 'temporal/period.dart';
+import 'decimal.dart';
+import 'uuid.dart';
+import 'temporal/zoned_date_time.dart';
+
+/// A JSON document does not have the form the contract promises.
+///
+/// [path] points at the offending value, such as `lines[1].sku`.
+final class JsonDecodeException implements Exception {
+  /// What the contract promises at [path], such as `uuid` or `Recipient`.
+  final String expected;
+
+  /// The value found instead.
+  final Object? actual;
+
+  final List<String> _path;
+
+  JsonDecodeException(
+    this.expected,
+    this.actual, [
+    List<String> path = const [],
+  ]) : _path = List.unmodifiable(path);
+
+  /// Where the value is: `$` for the document itself, else the keys and indexes that lead to it.
+  String get path {
+    if (_path.isEmpty) {
+      return r'$';
+    }
+
+    final buffer = StringBuffer(_path.first);
+    for (var i = 1; i < _path.length; i++) {
+      final segment = _path[i];
+      if (!segment.startsWith('[')) {
+        buffer.write('.');
+      }
+      buffer.write(segment);
+    }
+    return buffer.toString();
+  }
+
+  /// A copy with [segment] in front of the path.
+  JsonDecodeException at(String segment) => JsonDecodeException(expected, actual, [segment, ..._path]);
+
+  @override
+  String toString() => 'JsonDecodeException at $path: expected $expected, got ${_describe(actual)}';
+
+  static String _describe(Object? value) => switch (value) {
+    null => 'null',
+    String() => 'string "$value"',
+    _ => '${value.runtimeType} $value',
+  };
+}
+
+/// What the decoders of generated models call.
+///
+/// Each returns the typed value, or throws a [JsonDecodeException] with the path of the offending value. Generated
+/// code calls them in straight lines, without reflection.
+abstract final class Json {
+  // On the web an int is a double: identical(0, 0.0) holds there.
+  static const _web = identical(0, 0.0);
+  static const _maxSafe = 9007199254740991;
+  // Signed 64-bit integer bounds as exact doubles: [-2^63, 2^63).
+  static const _minInt64Double = -9223372036854775808.0;
+  static const _maxInt64ExclusiveDouble = 9223372036854775808.0;
+  static final _integerText = RegExp(r'^-?\d+$');
+  static final _decimalText = RegExp(r'^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$');
+
+  /// A JSON object, the value of an object schema, as it is: for a decoder that reads its properties, not for a field
+  /// of a model, which [objectValue] gives.
+  static Map<String, Object?> object(Object? json) => switch (json) {
+    Map<String, Object?>() => json,
+    Map() => json.map((key, value) => MapEntry(key.toString(), value)),
+    _ => throw JsonDecodeException('object', json),
+  };
+
+  /// A property that is required and not null, decoded by [decode]: absent fails, and so does null unless [decode]
+  /// takes it.
+  static T nested<T>(Map<String, Object?> json, String key, T Function(Object? json) decode) {
+    if (!json.containsKey(key)) {
+      throw JsonDecodeException('value', null, [key]);
+    }
+
+    return _guard(key, decode, json[key]);
+  }
+
+  /// An optional property: absent and null are both null.
+  static T? nestedOrNull<T extends Object>(Map<String, Object?> json, String key, T Function(Object? json) decode) {
+    final value = json[key];
+    return value == null ? null : _guard(key, decode, value);
+  }
+
+  /// A property that is required but may be null: `required` and nullable are separate (R2.1).
+  static T? nullable<T extends Object>(Map<String, Object?> json, String key, T Function(Object? json) decode) {
+    if (!json.containsKey(key)) {
+      throw JsonDecodeException('value or null', null, [key]);
+    }
+
+    return nestedOrNull(json, key, decode);
+  }
+
+  /// An unmodifiable list whose items [decode] decodes.
+  static List<T> listValue<T>(Object? json, T Function(Object? json) decode) {
+    if (json is! List<Object?>) {
+      throw JsonDecodeException('array', json);
+    }
+
+    return UnmodifiableListView(
+      List<T>.generate(json.length, (i) {
+        try {
+          return decode(json[i]);
+        } on JsonDecodeException catch (e) {
+          throw e.at('[$i]');
+        }
+      }, growable: false),
+    );
+  }
+
+  /// An unmodifiable object whose values [decode] decodes (`additionalProperties: <schema>`).
+  static Map<String, T> mapOf<T>(Object? json, T Function(Object? json) decode) {
+    final source = object(json);
+    return UnmodifiableMapView({
+      for (final entry in source.entries) entry.key: _guard(entry.key, decode, entry.value),
+    });
+  }
+
+  static String stringValue(Object? json) => json is String ? json : throw JsonDecodeException('string', json);
+
+  /// An integer. On the web a number is a double: one beyond ±2^53 is not exact there, so it fails, as an int64 does.
+  static int integerValue(Object? json) {
+    final value = _asInt(json);
+    if (value == null || (_web && value.abs() > _maxSafe)) {
+      throw JsonDecodeException('integer', json);
+    }
+
+    return value;
+  }
+
+  /// An `int64`, from a number or a string (as OpenAPI allows) of decimal digits only, as a server writes it: no sign
+  /// `+`, no hexadecimal, no whitespace. On the web a number is a double: a value beyond ±2^53 cannot be read exactly
+  /// there, so it fails instead of being rounded (K2.1).
+  static int int64Value(Object? json) {
+    final value = switch (json) {
+      final String text when _integerText.hasMatch(text) => int.tryParse(text),
+      String() => null,
+      _ => _asInt(json),
+    };
+    if (value == null) {
+      throw JsonDecodeException('int64', json);
+    }
+
+    if (_web && value.abs() > _maxSafe) {
+      throw JsonDecodeException('int64 within ±2^53 on the web', json);
+    }
+
+    return value;
+  }
+
+  /// A `decimal`, from a number or a string (as OpenAPI allows); exact, never through floating point (K2.1). A string
+  /// is as a server writes it: no sign `+`, no whitespace, and an exponent where `BigDecimal.toString` of Java writes
+  /// one (`1E-7`). [Decimal.tryParse] reads more, for the text of a form field.
+  static Decimal decimalValue(Object? json) {
+    final value = switch (json) {
+      final String text when _decimalText.hasMatch(text) => Decimal.tryParse(text),
+      final num number when number.isFinite => Decimal.fromNum(number),
+      _ => null,
+    };
+    return value ?? (throw JsonDecodeException('decimal', json));
+  }
+
+  static double numberValue(Object? json) =>
+      json is num && json.isFinite ? json.toDouble() : throw JsonDecodeException('number', json);
+
+  static bool booleanValue(Object? json) => json is bool ? json : throw JsonDecodeException('boolean', json);
+
+  static Uuid uuidValue(Object? json) =>
+      (json is String ? Uuid.tryParse(json) : null) ?? (throw JsonDecodeException('uuid', json));
+
+  static LocalDate dateValue(Object? json) =>
+      (json is String ? LocalDate.tryParse(json) : null) ?? (throw JsonDecodeException('date', json));
+
+  /// An `instant`: RFC 3339 with any offset, the point in time it names (K2.3).
+  static Instant instantValue(Object? json) =>
+      (json is String ? Instant.tryParse(json) : null) ?? (throw JsonDecodeException('instant', json));
+
+  /// A `time`: `HH:MM:SS` or `HH:MM`, without an offset.
+  static LocalTime timeValue(Object? json) =>
+      (json is String ? LocalTime.tryParse(json) : null) ?? (throw JsonDecodeException('time', json));
+
+  /// A `localDateTime`: without an offset or a zone (K2.4).
+  static LocalDateTime localDateTimeValue(Object? json) =>
+      (json is String ? LocalDateTime.tryParse(json) : null) ?? (throw JsonDecodeException('localDateTime', json));
+
+  /// An `offsetDateTime`, which keeps its offset (K2.3).
+  static OffsetDateTime offsetDateTimeValue(Object? json) =>
+      (json is String ? OffsetDateTime.tryParse(json) : null) ?? (throw JsonDecodeException('offsetDateTime', json));
+
+  /// A `zonedDateTime`, which keeps its zone (K2.3).
+  static ZonedDateTime zonedDateTimeValue(Object? json) =>
+      (json is String ? ZonedDateTime.tryParse(json) : null) ?? (throw JsonDecodeException('zonedDateTime', json));
+
+  /// An ISO 8601 duration with years, months and days only (K2.5).
+  static Period periodValue(Object? json) =>
+      (json is String ? Period.tryParse(json) : null) ?? (throw JsonDecodeException('period', json));
+
+  /// An ISO 8601 duration with days, hours, minutes and seconds only (K2.5).
+  static IsoDuration durationValue(Object? json) =>
+      (json is String ? IsoDuration.tryParse(json) : null) ?? (throw JsonDecodeException('duration', json));
+
+  static Email emailValue(Object? json) =>
+      (json is String ? Email.tryParse(json) : null) ?? (throw JsonDecodeException('email', json));
+
+  static Uri uriValue(Object? json) =>
+      (json is String ? Uri.tryParse(json) : null) ?? (throw JsonDecodeException('uri', json));
+
+  /// Base64 (RFC 4648 §4).
+  static Uint8List bytesValue(Object? json) {
+    if (json is String) {
+      try {
+        return base64Decode(json);
+      } on FormatException {
+        // Reported below, as any other value that is no base64.
+      }
+    }
+
+    throw JsonDecodeException('base64', json);
+  }
+
+  /// An object of any values, unmodifiable, also within (`type: object` without a schema of its values).
+  static Map<String, Object?> objectValue(Object? json) =>
+      json is Map<Object?, Object?> ? _frozen(json) : throw JsonDecodeException('object', json);
+
+  /// Any JSON value, unchecked: the value of a schema without a type. A list or an object is an unmodifiable copy,
+  /// also within, so that changing the document never changes a model.
+  static Object? anyValue(Object? json) => switch (json) {
+    final List<Object?> list => UnmodifiableListView(
+      List<Object?>.generate(list.length, (i) => anyValue(list[i]), growable: false),
+    ),
+    final Map<Object?, Object?> map => _frozen(map),
+    _ => json,
+  };
+
+  static Map<String, Object?> _frozen(Map<Object?, Object?> map) => UnmodifiableMapView({
+    for (final MapEntry(:key, :value) in map.entries) key.toString(): anyValue(value),
+  });
+
+  static T _guard<T>(String segment, T Function(Object? json) decode, Object? value) {
+    try {
+      return decode(value);
+    } on JsonDecodeException catch (e) {
+      throw e.at(segment);
+    }
+  }
+
+  // On the VM, every `int` is already an exact signed 64-bit integer (avoiding `truncateToDouble()`, which loses
+  // precision beyond ±2^53). On the web, every number is a double and infinity is an `int` too, so we require a
+  // finite integral value. Doubles outside signed 64-bit range are rejected instead of being clamped by `toInt()`.
+  static int? _asInt(Object? value) {
+    if (!_web && value is int) {
+      return value;
+    }
+
+    if (value is num && value.isFinite && value == value.truncateToDouble()) {
+      if (_web || (value >= _minInt64Double && value < _maxInt64ExclusiveDouble)) {
+        return value.toInt();
+      }
+    }
+
+    return null;
+  }
+}

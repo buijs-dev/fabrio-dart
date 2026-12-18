@@ -1,5 +1,5 @@
 name: fabrio_generator
-description: The Rialto client generator of Fabrio. Slice 0 - the contract frontend and the client IR (pure Dart).
+description: The Rialto client generator of Fabrio. Slice 1 - the contract frontend, the client IR and the models (pure Dart).
 version: 1.0.0
 publish_to: none
 

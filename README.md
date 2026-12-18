@@ -6,14 +6,15 @@ runtime the generated code uses, and widget kits. Its server side is
 [fabrio-jvm](https://github.com/buijs-dev/fabrio-jvm); both are generated from the same Rialto contract and work
 together without shared code.
 
-**Status:** slice 0 of the way to 1.0.0, the foundation. Fabrio Dart is built again in slices: each slice brings one
+**Status:** slice 1 of the way to 1.0.0, domain and mapping. Fabrio Dart is built again in slices: each slice brings one
 profile of the specification through every layer, and each is green on its own. See [Status](#status).
 
 ## Packages
 
 | Package | Platform | Contents |
 |---|---|---|
-| `fabrio_generator` | Dart (tool) | the client generator; in slice 0 its first stage, the contract frontend and the client IR ([README](packages/fabrio_generator/README.md)) |
+| `fabrio_core` | Dart, Flutter, web | the runtime of the generated code: JSON decoding, the scalars of the contract, equality, field rules |
+| `fabrio_generator` | Dart (tool) | the client generator: the contract frontend, the client IR, and the models of each OpenAPI source ([README](packages/fabrio_generator/README.md)) |
 
 The guide is in [docs/README.md](docs/README.md); the changes are in the [CHANGELOG](CHANGELOG.md).
 
@@ -21,8 +22,8 @@ The guide is in [docs/README.md](docs/README.md); the changes are in the [CHANGE
 
 | Slice | Profile | Fabrio Dart | State |
 |---|---|---|---|
-| 0 | Fundament: core, contract | the workspace; the contract frontend and the IR of the generator, at the level of the contract format | this slice |
-| 1 | Domain and mapping | models, mapping | planned |
+| 0 | Fundament: core, contract | the workspace; the contract frontend and the IR of the generator, at the level of the contract format | done |
+| 1 | Domain and mapping | the models of each OpenAPI source, typed by the contract through `mappings`; `fabrio_core` | this slice |
 | 2 | REST and errors | the HTTP client, error handling | planned |
 | 3 | Persistence | — | — |
 | 4 | Query | lists and search | planned |

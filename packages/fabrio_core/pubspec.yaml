@@ -1,0 +1,16 @@
+name: fabrio_core
+description: The runtime of the code Fabrio generates for a client - JSON decoding, scalars, equality and field rules (pure Dart).
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+resolution: workspace
+
+dependencies:
+  meta: ^1.18.0
+
+dev_dependencies:
+  coverage: ^1.16.0
+  test: ^1.31.0
