@@ -11,24 +11,32 @@
 
 import 'package:rialto_generator/rialto_generator.dart';
 
+import '../naming.dart';
 import '../problems.dart';
 import 'contract_terms.dart';
+import 'contract_typing.dart';
 import 'ir.dart';
+import 'schema_reader.dart';
 
 /// Reads what a client needs from a Rialto contract and the documents of its sources.
 ///
 /// It does not validate: the `rialto` command line validates a contract and bundles it, and hands a generator the
 /// result.
 ///
-/// Slice 0 reads what the contract format itself says: the name of the contract and the OpenAPI sources the app
-/// calls, each with its suffix and base path. The sections of the profiles are left alone (K1.4) until the slice of
-/// each profile reads them; see [ClientIR].
+/// It reads what the contract format itself says: the name of the contract and the OpenAPI sources the app calls,
+/// each with its suffix and base path. Of the domain and mapping profiles it reads the models of each source: the
+/// schemas that `mappings` names, and those they refer to, typed by the contract. The sections of the other profiles
+/// are left alone (K1.4) until the slice of each profile reads them; see [ClientIR].
 ///
 /// Options, generator configuration outside the contract (K1.6):
 /// - `sources`: the OpenAPI sources the app calls, comma-separated; default every source that is not deprecated;
 /// - `<source>.suffix`: appended to its type names; required when the app calls several sources;
 /// - `<source>.basePath`: the path before the operation paths; default the path of the first server URL.
 final class ContractFrontend {
+  /// The name of the file that exports the client of every source, `contract/contract.g.dart`, which a source of that
+  /// name would overwrite with its own.
+  static const _reserved = 'contract';
+
   /// A contract that is validated and bundled.
   final Contract contract;
   final Sources sources;
@@ -45,7 +53,19 @@ final class ContractFrontend {
   ClientIR read() {
     final selected = _selectedSources();
     final apis = <ApiIR>[];
+    // The directory of each source, contract/<snake case of its name>: aBC and aBc would share one.
+    final directories = <String, String>{};
     for (final name in selected) {
+      final directory = Naming.snake(name);
+      if (directories[directory] case final other?) {
+        problems.error(
+          message: 'the sources "$other" and "$name" would both be generated into contract/$directory',
+          pointer: '/${Key.sources}/$name',
+        );
+        continue;
+      }
+
+      directories[directory] = name;
       if (_api(name, selected.length) case final api?) {
         apis.add(api);
       }
@@ -94,6 +114,14 @@ final class ContractFrontend {
   }
 
   ApiIR? _api(String source, int count) {
+    if (Naming.snake(source) == _reserved) {
+      problems.error(
+        message: 'a source named "$source" would overwrite contract/$_reserved.g.dart',
+        pointer: '/${Key.sources}/$source',
+      );
+      return null;
+    }
+
     final loaded = sources.loaded[source];
     if (loaded is! DocumentSource) {
       problems.error(message: 'the OpenAPI source "$source" could not be read', pointer: '/${Key.sources}/$source');
@@ -104,15 +132,32 @@ final class ContractFrontend {
       problems.error(
         message: 'the app calls several OpenAPI sources, so "$source" needs a suffix for its type names',
         pointer: '/${Key.sources}/$source',
-        hint: 'set the option ${Option.suffix(source)}, for example ${Option.suffix(source)}=${_pascal(source)}',
+        hint: 'set the option ${Option.suffix(source)}, for example ${Option.suffix(source)}=${Naming.pascal(source)}',
       );
       return null;
     }
 
+    final suffix = options[Option.suffix(source)] ?? '';
+    final reader = SchemaReader(
+      source: source,
+      root: loaded.document.root,
+      suffix: suffix,
+      typing: ContractTyping(contract, source),
+      problems: problems,
+    );
+    for (final mapping in contract.mappings.whereType<Mapping>()) {
+      for (final side in [mapping.source, mapping.target]) {
+        if (ContractTyping.schemaKey(source, side) case final key?) {
+          reader.component(key);
+        }
+      }
+    }
+
     return ApiIR(
       source: source,
-      suffix: options[Option.suffix(source)] ?? '',
+      suffix: suffix,
       basePath: options[Option.basePath(source)] ?? _basePath(loaded.document.root),
+      schemas: reader.schemas,
     );
   }
 
@@ -126,6 +171,4 @@ final class ContractFrontend {
     final path = Uri.tryParse(JsonObject(first).string(OpenApiKey.url) ?? '')?.path ?? '';
     return path.endsWith('/') ? path.substring(0, path.length - 1) : path;
   }
-
-  static String _pascal(String name) => name.isEmpty ? name : name[0].toUpperCase() + name.substring(1);
 }

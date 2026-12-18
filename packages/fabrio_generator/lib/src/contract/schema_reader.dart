@@ -1,0 +1,903 @@
+// Copyright (c) 2021 - 2026 Buijs Software
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+
+import 'package:rialto_generator/rialto_generator.dart';
+
+import '../naming.dart';
+import '../problems.dart';
+import 'contract_terms.dart';
+import 'contract_typing.dart';
+import 'ir.dart';
+
+/// A schema node of the document and where it is.
+typedef _Node = ({Map<String, Object?> node, String pointer});
+
+/// Reads the schemas of one OpenAPI 3.0 or 3.1 document that become models.
+///
+/// Each schema that [component] is given becomes one, and so does each schema it refers to. A schema under
+/// `components/schemas` is named after its key; an inline schema after where it is, such as `DecideShipmentDecision`
+/// for the property `decision` of `DecideShipment`. An alias, such as `ShipmentId` (a uuid), becomes no model: a
+/// property that refers to it takes its type and its constraints.
+final class SchemaReader {
+  static const _unionIsOneOf = 'a union must be a oneOf with a discriminator';
+
+  /// The OpenAPI types of a scalar.
+  static const _scalarTypes = {
+    OpenApiValue.string,
+    OpenApiValue.integer,
+    OpenApiValue.number,
+    OpenApiValue.boolean,
+  };
+
+  /// The kind of each contract scalar that decides it, where OpenAPI may say less.
+  static const _contractKinds = {
+    ContractScalar.int32: ScalarKind.int32,
+    ContractScalar.int64: ScalarKind.int64,
+    ContractScalar.decimal: ScalarKind.decimal,
+    ContractScalar.float64: ScalarKind.float64,
+    ContractScalar.date: ScalarKind.date,
+    ContractScalar.time: ScalarKind.time,
+    ContractScalar.instant: ScalarKind.dateTime,
+    ContractScalar.offsetDateTime: ScalarKind.offsetDateTime,
+    ContractScalar.zonedDateTime: ScalarKind.zonedDateTime,
+    ContractScalar.localDateTime: ScalarKind.localDateTime,
+    ContractScalar.duration: ScalarKind.duration,
+    ContractScalar.period: ScalarKind.period,
+    ContractScalar.json: ScalarKind.json,
+    ContractScalar.uuid: ScalarKind.uuid,
+    ContractScalar.bytes: ScalarKind.bytes,
+  };
+
+  /// The name under `sources`.
+  final String source;
+  final Map<String, Object?> root;
+
+  /// Appended to every model name.
+  final String suffix;
+  final ContractTyping typing;
+  final Problems problems;
+
+  final Map<String, SchemaIR> _schemas = {};
+
+  /// What each Dart name is given to, a schema or a case of a union, so that two of them never get one name.
+  final Map<String, String> _dartNames = {};
+
+  /// Where the schema of each key is; filled before a schema is read, so that a schema that refers to itself is read
+  /// once, and so that an inline schema and a component schema never share a key.
+  final Map<String, String> _pointers = {};
+
+  /// The aliases being resolved now, outer first: one that is reached again contains itself.
+  final List<String> _resolving = [];
+
+  /// The schemas whose `pattern` is checked, by pointer: an alias is read again for each property that refers to it.
+  final Set<String> _patternsChecked = {};
+
+  SchemaReader({
+    required this.source,
+    required this.root,
+    required this.suffix,
+    required this.typing,
+    required this.problems,
+  });
+
+  /// The schemas read, in the order of their keys.
+  Map<String, SchemaIR> get schemas => {for (final key in _schemas.keys.toList()..sort()) key: _schemas[key]!};
+
+  /// Reads the schema [key] under `components/schemas` as a model, and each schema it refers to; an alias, or a key
+  /// without a schema, gives none.
+  void component(String key) {
+    final node = _map(_map(_map(root[OpenApiKey.components])[OpenApiKey.schemas])[key]);
+    if (_isNamed(node)) {
+      _component(key);
+    }
+  }
+
+  /// Whether the schema [node] becomes a Dart type of its own.
+  static bool _isNamed(Map<String, Object?> node) =>
+      node.containsKey(OpenApiKey.enumValues) ||
+      node.containsKey(OpenApiKey.properties) ||
+      node.containsKey(OpenApiKey.allOf) ||
+      _isUnion(node);
+
+  static bool _isUnion(Map<String, Object?> node) =>
+      node.containsKey(OpenApiKey.discriminator) && _alternatives(node) != null;
+
+  /// The `oneOf` of [node], else its `anyOf`, else null.
+  static List<Object?>? _alternatives(Map<String, Object?> node) => switch ((
+    node[OpenApiKey.oneOf],
+    node[OpenApiKey.anyOf],
+  )) {
+    (final List<Object?> oneOf, _) => oneOf,
+    (_, final List<Object?> anyOf) => anyOf,
+    _ => null,
+  };
+
+  void _component(String key) {
+    final node = _map(_map(_map(root[OpenApiKey.components])[OpenApiKey.schemas])[key]);
+    _named(
+      node,
+      '${OpenApiValue.schemaPointer}${_escape(key)}',
+      key: key,
+      base: Naming.pascal(key),
+      component: true,
+    );
+  }
+
+  /// Reads [node] as the model [key], named [base] and the suffix, unless it is read already. Only a component schema
+  /// maps with the contract: an inline one has no mapping of its own.
+  void _named(
+    Map<String, Object?> node,
+    String pointer, {
+    required String key,
+    required String base,
+    required bool component,
+  }) {
+    if (_pointers[key] case final existing?) {
+      if (existing != pointer) {
+        problems.error(
+          message: 'the schemas at $existing and at $pointer would both be the model $key',
+          source: source,
+          pointer: pointer,
+        );
+      }
+
+      return;
+    }
+
+    _pointers[key] = pointer;
+    final dartName = '$base$suffix';
+    if (_taken(dartName, 'schema "$key"', pointer)) {
+      return;
+    }
+
+    final description = (component ? typing.typeDescription(key) : null) ?? _string(node, OpenApiKey.description);
+    // A model ends a chain of aliases: an alias may hold itself through one, as a list of models that hold the list.
+    final outer = [..._resolving];
+    _resolving.clear();
+    try {
+      _schemas[key] = _read(
+        node,
+        pointer,
+        key: key,
+        dartName: dartName,
+        base: base,
+        component: component,
+        description: description,
+      );
+    } finally {
+      _resolving
+        ..clear()
+        ..addAll(outer);
+    }
+  }
+
+  SchemaIR _read(
+    Map<String, Object?> node,
+    String pointer, {
+    required String key,
+    required String dartName,
+    required String base,
+    required bool component,
+    required String? description,
+  }) {
+    if (node.containsKey(OpenApiKey.enumValues)) {
+      return _enum(
+        node,
+        pointer,
+        key: key,
+        dartName: dartName,
+        description: description,
+        extensible: component && typing.extensibleEnum(key),
+      );
+    }
+
+    if (_isUnion(node)) {
+      return _union(node, pointer, key: key, dartName: dartName, base: base, description: description);
+    }
+
+    return _object(
+      node,
+      pointer,
+      key: key,
+      dartName: dartName,
+      base: base,
+      component: component,
+      description: description,
+    );
+  }
+
+  ObjectSchemaIR _object(
+    Map<String, Object?> node,
+    String pointer, {
+    required String key,
+    required String dartName,
+    required String base,
+    required bool component,
+    required String? description,
+  }) {
+    final collected = <String, _Node>{};
+    final required = <String>{};
+    _collect((node: node, pointer: pointer), collected, required, {});
+
+    final properties = <PropertyIR>[];
+    final used = <String>{};
+    for (final MapEntry(key: wire, :value) in collected.entries) {
+      final typed = _type(
+        value,
+        '$base${Naming.pascal(wire)}',
+        contractType: component ? typing.propertyType(key, wire) : null,
+      );
+      var name = Naming.member(wire);
+      while (!used.add(name)) {
+        name = '$name\$';
+      }
+
+      properties.add(
+        PropertyIR(
+          wireName: wire,
+          dartName: name,
+          type: typed.type,
+          required: required.contains(wire),
+          // OpenAPI 3.0 writes `nullable: true` next to a `$ref` too.
+          nullable: typed.nullable || value.node[OpenApiKey.nullable] == true,
+          readOnly: value.node[OpenApiKey.readOnly] == true,
+          writeOnly: value.node[OpenApiKey.writeOnly] == true,
+          constraints: typed.constraints,
+          description: (component ? typing.propertyDescription(key, wire) : null) ?? typed.description,
+        ),
+      );
+    }
+
+    return ObjectSchemaIR(
+      key: key,
+      dartName: dartName,
+      pointer: pointer,
+      properties: properties,
+      description: description,
+    );
+  }
+
+  /// Gathers the `properties` and `required` of [schema] and of the parts of its `allOf`, also those a `$ref` points
+  /// at, into one list; a part that [visited] already holds is gathered once.
+  void _collect(_Node schema, Map<String, _Node> properties, Set<String> required, Set<String> visited) {
+    if (schema.node[OpenApiKey.ref] case final String ref) {
+      final target = _resolve(ref, schema.pointer);
+      if (target != null && visited.add(target.pointer)) {
+        _collect(target, properties, required, visited);
+      }
+
+      return;
+    }
+
+    if (schema.node[OpenApiKey.allOf] case final List<Object?> parts) {
+      for (final (index, part) in parts.indexed) {
+        _collect(
+          (node: _map(part), pointer: '${schema.pointer}/${OpenApiKey.allOf}/$index'),
+          properties,
+          required,
+          visited,
+        );
+      }
+    }
+
+    for (final MapEntry(:key, :value) in _map(schema.node[OpenApiKey.properties]).entries) {
+      properties[key] = (node: _map(value), pointer: '${schema.pointer}/${OpenApiKey.properties}/${_escape(key)}');
+    }
+
+    if (schema.node[OpenApiKey.required] case final List<Object?> names) {
+      required.addAll(names.map((name) => '$name'));
+    }
+  }
+
+  EnumSchemaIR _enum(
+    Map<String, Object?> node,
+    String pointer, {
+    required String key,
+    required String dartName,
+    required String? description,
+    required bool extensible,
+  }) {
+    final values = <EnumValueIR>[];
+    final used = <String>{};
+    final wires = <String>{};
+    var invalid = false;
+    if (node[OpenApiKey.enumValues] is! List) {
+      problems.error(message: 'enum must be a list of values', source: source, pointer: pointer);
+      invalid = true;
+    }
+
+    // A nullable enum lists null among its values: `enum: [a, b, null]`.
+    for (final value in _list(node, OpenApiKey.enumValues).nonNulls) {
+      if (value is! String) {
+        problems.error(message: 'only string enums are supported, found $value', source: source, pointer: pointer);
+        invalid = true;
+        continue;
+      }
+
+      // JSON Schema asks for unique values, but does not demand them: a value listed again adds nothing.
+      if (!wires.add(value)) {
+        problems.warning(
+          message: 'the value "$value" is listed twice; the enum has it once',
+          source: source,
+          pointer: pointer,
+        );
+        continue;
+      }
+
+      final base = Naming.enumValue(value, extensible: extensible);
+      var name = base;
+      for (var i = 2; !used.add(name); i++) {
+        name = '$base$i';
+      }
+
+      values.add(EnumValueIR(value, name));
+    }
+
+    // Dart has no enum without values; one that is reported already needs no second error.
+    if (values.isEmpty && !invalid) {
+      problems.error(message: 'an enum needs at least one string value', source: source, pointer: pointer);
+    }
+
+    return EnumSchemaIR(
+      key: key,
+      dartName: dartName,
+      pointer: pointer,
+      values: values,
+      extensible: extensible,
+      description: description,
+    );
+  }
+
+  /// A `oneOf` with a discriminator (K2.8): each variant is a `$ref` to an object schema, with its value from
+  /// `discriminator.mapping`, else the name of the schema, as OpenAPI defines.
+  UnionSchemaIR _union(
+    Map<String, Object?> node,
+    String pointer, {
+    required String key,
+    required String dartName,
+    required String base,
+    required String? description,
+  }) {
+    final variants = <UnionVariantIR>[];
+    // An anyOf lets more than one variant match, a discriminator picks one: K2.8 is a oneOf, inline or not.
+    final alternatives = node[OpenApiKey.oneOf];
+    if (alternatives is! List<Object?>) {
+      problems.error(message: _unionIsOneOf, source: source, pointer: pointer);
+      return UnionSchemaIR(key: key, dartName: dartName, pointer: pointer, discriminator: '', variants: variants);
+    }
+
+    const keyword = OpenApiKey.oneOf;
+    final discriminator = _map(node[OpenApiKey.discriminator]);
+    final property = discriminator[OpenApiKey.propertyName];
+    if (property is! String) {
+      problems.error(
+        message: 'the discriminator of a $keyword needs a propertyName',
+        source: source,
+        pointer: '$pointer/${OpenApiKey.discriminator}',
+      );
+      return UnionSchemaIR(key: key, dartName: dartName, pointer: pointer, discriminator: '', variants: variants);
+    }
+
+    final wires = {
+      for (final MapEntry(:key, :value) in _map(discriminator[OpenApiKey.mapping]).entries) '$value': key,
+    };
+    for (final (index, option) in alternatives.indexed) {
+      final at = '$pointer/$keyword/$index';
+      final ref = _map(option)[OpenApiKey.ref];
+      if (ref is! String) {
+        problems.error(
+          message: 'every alternative of a $keyword with a discriminator must be a \$ref to an object schema',
+          source: source,
+          pointer: at,
+        );
+        continue;
+      }
+
+      final resolved = _resolve(ref, at);
+      final variant = resolved?.pointer;
+      final variantKey = variant == null ? null : _componentKey(variant);
+      if (variantKey == null) {
+        if (variant != null) {
+          problems.error(
+            message: 'every alternative of a $keyword with a discriminator must be a schema of components/schemas',
+            source: source,
+            pointer: at,
+          );
+        }
+
+        continue;
+      }
+
+      if (_notAnObject(resolved!, {resolved.pointer}) case final what?) {
+        problems.error(
+          message:
+              'every alternative of a $keyword with a discriminator must be a \$ref to an object schema; '
+              '"$variantKey" is $what',
+          source: source,
+          pointer: at,
+        );
+        continue;
+      }
+
+      _component(variantKey);
+      final caseName = '$base${Naming.pascal(variantKey)}$suffix';
+      if (_taken(caseName, 'case "$variantKey" of "$key"', at)) {
+        continue;
+      }
+
+      variants.add(
+        UnionVariantIR(wire: wires[ref] ?? wires[variantKey] ?? variantKey, schema: variantKey, dartName: caseName),
+      );
+    }
+
+    return UnionSchemaIR(
+      key: key,
+      dartName: dartName,
+      pointer: pointer,
+      discriminator: property,
+      variants: variants,
+      description: description,
+    );
+  }
+
+  /// What [schema] is when it is no object schema, such as `an enum`; null when it is one: a schema with `properties`
+  /// or `allOf`, or of type `object` without a schema of its values, which a variant without properties is. A `$ref`
+  /// is what it points at; [visited] holds the pointers on the way, so that a cycle ends.
+  String? _notAnObject(_Node schema, Set<String> visited) {
+    final node = schema.node;
+    if (node[OpenApiKey.ref] case final String ref) {
+      final target = _resolve(ref, schema.pointer);
+      if (target == null) {
+        return 'a reference that cannot be resolved';
+      }
+
+      return visited.add(target.pointer) ? _notAnObject(target, visited) : 'a cycle of references';
+    }
+
+    if (node.containsKey(OpenApiKey.enumValues)) {
+      return 'an enum';
+    }
+
+    if (_isUnion(node)) {
+      return 'a union';
+    }
+
+    if (node.containsKey(OpenApiKey.properties) || node.containsKey(OpenApiKey.allOf)) {
+      return null;
+    }
+
+    final types = switch (node[OpenApiKey.type]) {
+      final String type => [type],
+      final List<Object?> types => [for (final type in types) '$type'],
+      _ => const <String>[],
+    };
+    if (types.contains(OpenApiValue.object)) {
+      return node[OpenApiKey.additionalProperties] is Map ? 'a map' : null;
+    }
+
+    return switch (types.where((type) => type != OpenApiValue.nullType).toList()) {
+      [] => 'a schema without a type',
+      [final type] => '${RegExp('^[aeiou]').hasMatch(type) ? 'an' : 'a'} $type',
+      final several => 'a schema of the types $several',
+    };
+  }
+
+  /// The type of the schema [schema]; an inline schema that becomes a model is named [nameHint]. [contractType], the
+  /// type the contract gives the property, makes a scalar more precise where OpenAPI is less so.
+  _Typed _type(_Node schema, String nameHint, {TypeExpression? contractType}) {
+    final node = schema.node;
+    final description = _string(node, OpenApiKey.description);
+    if (node[OpenApiKey.ref] case final String ref) {
+      return _reference(schema, ref, nameHint, contractType: contractType);
+    }
+
+    if (_isUnion(node)) {
+      if (node[OpenApiKey.oneOf] == null) {
+        problems.error(message: _unionIsOneOf, source: source, pointer: schema.pointer);
+        return const _Typed(ScalarTypeIR(ScalarKind.json));
+      }
+
+      return _Typed(_inline(schema, nameHint), description: description);
+    }
+
+    if (_alternatives(node) != null) {
+      return _orNull(schema, nameHint, contractType: contractType);
+    }
+
+    // OpenAPI 3.0 says `nullable: true`, 3.1 `type: [x, 'null']`; both mean the same.
+    final types = switch (node[OpenApiKey.type]) {
+      final String type => [type],
+      final List<Object?> types => types,
+      _ => const <Object?>[],
+    };
+    final nullable = node[OpenApiKey.nullable] == true || types.contains(OpenApiValue.nullType);
+    final named = types.where((type) => type != OpenApiValue.nullType).toList();
+    final typed = _Typed.of(nullable: nullable, constraints: _constraints(schema), description: description);
+    if (named.length > 1) {
+      problems.error(
+        message: 'a schema with several types $types is not supported',
+        source: source,
+        pointer: schema.pointer,
+      );
+      return typed(const ScalarTypeIR(ScalarKind.json));
+    }
+
+    if (_isNamed(node)) {
+      return _namedInline(schema, nameHint, typed, contractType: contractType);
+    }
+
+    return _typeOf(schema, named.isEmpty ? null : '${named.single}', nameHint, typed, contractType: contractType);
+  }
+
+  /// A `$ref`: to a schema that becomes a model, or to an alias, whose type and constraints the property takes, its
+  /// own constraints winning.
+  _Typed _reference(_Node schema, String ref, String nameHint, {TypeExpression? contractType}) {
+    final description = _string(schema.node, OpenApiKey.description);
+    final target = _resolve(ref, schema.pointer);
+    if (target == null) {
+      return const _Typed(ScalarTypeIR(ScalarKind.json));
+    }
+
+    final key = _componentKey(target.pointer);
+    if (key != null && _isNamed(target.node)) {
+      _component(key);
+      return _Typed(RefTypeIR(key), description: description ?? _string(target.node, OpenApiKey.description));
+    }
+
+    if (_resolving.indexOf(target.pointer) case final start when start >= 0) {
+      final names = [
+        for (final pointer in [..._resolving.sublist(start), target.pointer]) _aliasName(pointer),
+      ];
+      problems.error(
+        message:
+            'the alias "${names.first}" contains itself (${names.join(' → ')}); only a schema with properties can, '
+            'as a model',
+        source: source,
+        pointer: schema.pointer,
+      );
+      return const _Typed(ScalarTypeIR(ScalarKind.json));
+    }
+
+    _resolving.add(target.pointer);
+    final _Typed inner;
+    try {
+      inner = _type(target, key == null ? nameHint : Naming.pascal(key), contractType: contractType);
+    } finally {
+      _resolving.removeLast();
+    }
+
+    return _Typed(
+      inner.type,
+      nullable: inner.nullable,
+      constraints: inner.constraints.mergedWith(_constraints(schema)),
+      description: description ?? inner.description,
+    );
+  }
+
+  /// The key of the alias at [pointer] under `components/schemas`, else the pointer itself.
+  static String _aliasName(String pointer) => _componentKey(pointer) ?? pointer;
+
+  /// `anyOf`, else `oneOf`, without a discriminator: only as "a schema or null".
+  _Typed _orNull(_Node schema, String nameHint, {TypeExpression? contractType}) {
+    final keyword = schema.node[OpenApiKey.anyOf] is List ? OpenApiKey.anyOf : OpenApiKey.oneOf;
+    final alternatives = schema.node[keyword] as List<Object?>;
+    final nonNull = [
+      for (final (index, option) in alternatives.indexed)
+        if (_map(option)[OpenApiKey.type] != OpenApiValue.nullType)
+          (node: _map(option), pointer: '${schema.pointer}/$keyword/$index'),
+    ];
+    if (alternatives.length != 2 || nonNull.length != 1) {
+      problems.error(
+        message: '$keyword is only supported as "<schema> or null", or as a union with a discriminator',
+        source: source,
+        pointer: schema.pointer,
+      );
+      return const _Typed(ScalarTypeIR(ScalarKind.json));
+    }
+
+    final inner = _type(nonNull.single, nameHint, contractType: contractType);
+    return _Typed(
+      inner.type,
+      nullable: true,
+      constraints: inner.constraints.mergedWith(_constraints(schema)),
+      description: _string(schema.node, OpenApiKey.description) ?? inner.description,
+    );
+  }
+
+  /// An inline schema that becomes a model, or an `allOf` of one part, which is that part.
+  _Typed _namedInline(
+    _Node schema,
+    String nameHint,
+    _Typed Function(TypeIR type) typed, {
+    TypeExpression? contractType,
+  }) {
+    final node = schema.node;
+    if (node[OpenApiKey.allOf] case [final Object? part] when !node.containsKey(OpenApiKey.properties)) {
+      final inner = _type(
+        (node: _map(part), pointer: '${schema.pointer}/${OpenApiKey.allOf}/0'),
+        nameHint,
+        contractType: contractType,
+      );
+      // What the wrapper says wins, as next to a $ref: OpenAPI 3.0 writes a description or a bound next to a reference so.
+      final outer = typed(inner.type);
+      return _Typed(
+        inner.type,
+        nullable: outer.nullable || inner.nullable,
+        constraints: inner.constraints.mergedWith(outer.constraints),
+        description: outer.description ?? inner.description,
+      );
+    }
+
+    return typed(_inline(schema, nameHint));
+  }
+
+  /// Whether [dartName] is given already, which is an error at [pointer]; if not, it is given to [what] now.
+  bool _taken(String dartName, String what, String pointer) {
+    if (_dartNames[dartName] case final existing?) {
+      problems.error(message: '$existing and $what both map to $dartName', source: source, pointer: pointer);
+      return true;
+    }
+
+    _dartNames[dartName] = what;
+    return false;
+  }
+
+  /// A reference to the inline schema [schema] as the model [nameHint], which is read the first time.
+  RefTypeIR _inline(_Node schema, String nameHint) {
+    _named(schema.node, schema.pointer, key: nameHint, base: nameHint, component: false);
+    return RefTypeIR(nameHint);
+  }
+
+  /// The type of a schema of the OpenAPI type [type]: a map, a list or a scalar.
+  _Typed _typeOf(
+    _Node schema,
+    String? type,
+    String nameHint,
+    _Typed Function(TypeIR type) typed, {
+    TypeExpression? contractType,
+  }) {
+    final node = schema.node;
+    if (type == OpenApiValue.array) {
+      final items = _type(
+        (node: _map(node[OpenApiKey.items]), pointer: '${schema.pointer}/${OpenApiKey.items}'),
+        '${nameHint}Item',
+        contractType: _element(contractType),
+      );
+      if (items.nullable) {
+        problems.error(
+          message: 'nullable array items are not supported',
+          source: source,
+          pointer: '${schema.pointer}/${OpenApiKey.items}',
+        );
+      }
+
+      return typed(ListTypeIR(items.type, unique: node[OpenApiKey.uniqueItems] == true));
+    }
+
+    if (type == null || type == OpenApiValue.object) {
+      return switch ((type, node[OpenApiKey.additionalProperties])) {
+        (_, final Map<String, Object?> additional) => typed(MapTypeIR(_mapValue(schema, additional, nameHint))),
+        (null, null) => typed(const ScalarTypeIR(ScalarKind.json)),
+        _ => typed(const MapTypeIR(null)),
+      };
+    }
+
+    return _scalar(schema, type, typed, contractType: contractType);
+  }
+
+  /// The type of the values of the map [schema], whose `additionalProperties` is [additional]. A value is never null:
+  /// a map of the contract has no nullable values, as a list has no nullable elements.
+  TypeIR _mapValue(_Node schema, Map<String, Object?> additional, String nameHint) {
+    final pointer = '${schema.pointer}/${OpenApiKey.additionalProperties}';
+    final value = _type((node: additional, pointer: pointer), '${nameHint}Value');
+    if (value.nullable) {
+      problems.error(message: 'nullable map values are not supported', source: source, pointer: pointer);
+    }
+
+    return value.type;
+  }
+
+  _Typed _scalar(_Node schema, String type, _Typed Function(TypeIR type) typed, {TypeExpression? contractType}) {
+    final node = schema.node;
+    if (!_scalarTypes.contains(type)) {
+      problems.error(message: 'type "$type" is not supported', source: source, pointer: schema.pointer);
+      return typed(const ScalarTypeIR(ScalarKind.json));
+    }
+
+    final format =
+        _string(node, OpenApiKey.format) ??
+        (node.containsKey(OpenApiKey.contentMediaType) ? OpenApiValue.binary : null);
+    final declared = contractType is ScalarType ? contractType : null;
+    if (_isBinary(format, declared)) {
+      problems.error(
+        message: 'binary content has no JSON representation (K2.11), so no model holds it',
+        source: source,
+        pointer: schema.pointer,
+      );
+      return typed(const ScalarTypeIR(ScalarKind.json));
+    }
+
+    final kind = _contractKinds[declared?.name] ?? _kind(type, format);
+    final exact = kind == ScalarKind.int64 || kind == ScalarKind.decimal;
+    final scalar = typed(ScalarTypeIR(kind, string: exact && type == OpenApiValue.string));
+    final (precision, scale) = (declared?.precision, declared?.scale);
+    if (precision == null || scale == null) {
+      return scalar;
+    }
+
+    // dart:convert reads and writes a JSON number as a double: exact for up to 15 significant digits (K2.1).
+    if (type == OpenApiValue.number && precision > 15) {
+      problems.warning(
+        message: 'a decimal($precision,$scale) sent as a JSON number is only exact up to 15 digits in this client',
+        source: source,
+        pointer: schema.pointer,
+        hint: 'send it as a string (type: string) to keep every digit',
+      );
+    }
+
+    return _Typed(
+      scalar.type,
+      nullable: scalar.nullable,
+      constraints: scalar.constraints.mergedWith(ConstraintIR(precision: precision, scale: scale)),
+      description: scalar.description,
+    );
+  }
+
+  static bool _isBinary(String? format, ScalarType? declared) =>
+      format == OpenApiValue.binary || declared?.name == ContractScalar.binary;
+
+  /// The kind of an OpenAPI type and format. Without a format, an integer is an int64 and a number a decimal, so that
+  /// no value passes through floating point unasked (K2.1).
+  static ScalarKind _kind(String type, String? format) => switch ((type, format)) {
+    (OpenApiValue.integer, OpenApiValue.int32) => ScalarKind.int32,
+    (OpenApiValue.integer, _) => ScalarKind.int64,
+    (OpenApiValue.number, OpenApiValue.float || OpenApiValue.double) => ScalarKind.float64,
+    (OpenApiValue.number, _) => ScalarKind.decimal,
+    (OpenApiValue.boolean, _) => ScalarKind.boolean,
+    (_, OpenApiValue.uuid) => ScalarKind.uuid,
+    (_, OpenApiValue.date) => ScalarKind.date,
+    (_, OpenApiValue.time) => ScalarKind.time,
+    (_, OpenApiValue.dateTime) => ScalarKind.dateTime,
+    (_, OpenApiValue.duration) => ScalarKind.duration,
+    (_, OpenApiValue.email) => ScalarKind.email,
+    (_, OpenApiValue.uri || OpenApiValue.uriReference) => ScalarKind.uri,
+    (_, OpenApiValue.byte) => ScalarKind.bytes,
+    (_, OpenApiValue.int64) => ScalarKind.int64,
+    (_, OpenApiValue.decimal) => ScalarKind.decimal,
+    _ => ScalarKind.string,
+  };
+
+  /// The element of `list<T>` or `set<T>`, which makes the items of an array more precise.
+  static TypeExpression? _element(TypeExpression? contractType) => switch (contractType) {
+    ListType(:final element) || SetType(:final element) => element,
+    _ => null,
+  };
+
+  /// The constraints of [schema]. Its `pattern` is checked here, once: the client compiles it as `fabrio_core` does,
+  /// and one that does not compile would fail every check of the field in the app.
+  ConstraintIR _constraints(_Node schema) {
+    final node = schema.node;
+    final pattern = _string(node, OpenApiKey.pattern);
+    if (pattern != null && _patternsChecked.add(schema.pointer)) {
+      try {
+        RegExp(pattern, unicode: true);
+      } on FormatException catch (e) {
+        problems.error(
+          message: 'the pattern "$pattern" is no regular expression this client can check: ${e.message}',
+          source: source,
+          pointer: schema.pointer,
+        );
+      }
+    }
+
+    // OpenAPI 3.0 makes exclusiveMinimum a flag; 3.1 makes it the bound itself.
+    final (minimum, exclusiveMinimum) = _bound(node, OpenApiKey.minimum, OpenApiKey.exclusiveMinimum);
+    final (maximum, exclusiveMaximum) = _bound(node, OpenApiKey.maximum, OpenApiKey.exclusiveMaximum);
+    return ConstraintIR(
+      minLength: _int(node, OpenApiKey.minLength),
+      maxLength: _int(node, OpenApiKey.maxLength),
+      minItems: _int(node, OpenApiKey.minItems),
+      maxItems: _int(node, OpenApiKey.maxItems),
+      minimum: minimum,
+      maximum: maximum,
+      exclusiveMinimum: exclusiveMinimum,
+      exclusiveMaximum: exclusiveMaximum,
+      pattern: pattern,
+      format: _string(node, OpenApiKey.format),
+    );
+  }
+
+  static (num?, bool) _bound(Map<String, Object?> node, String key, String exclusiveKey) =>
+      switch (node[exclusiveKey]) {
+        final num bound => (bound, true),
+        final exclusive => (node[key] is num ? node[key] as num : null, exclusive == true),
+      };
+
+  /// The schema that the local reference [ref] points at, as it is written; null when it points into another document
+  /// or at nothing, which is reported.
+  _Node? _resolve(String ref, String from) {
+    if (!ref.startsWith('#/')) {
+      problems.error(
+        message: '\$ref "$ref" points into another document, which this generator does not read yet',
+        source: source,
+        pointer: from,
+        hint: 'bundle the OpenAPI document into one file',
+      );
+      return null;
+    }
+
+    Object? node = root;
+    for (final segment in ref.substring(2).split('/')) {
+      node = _map(node)[_unescape(segment)];
+    }
+
+    if (node is! Map<String, Object?>) {
+      problems.error(message: 'cannot resolve \$ref "$ref"', source: source, pointer: from);
+      return null;
+    }
+
+    return (node: node, pointer: ref.substring(1));
+  }
+
+  /// The key of the schema at [pointer] when it is one under `components/schemas`, else null.
+  static String? _componentKey(String pointer) {
+    if (!pointer.startsWith(OpenApiValue.schemaPointer)) {
+      return null;
+    }
+
+    final rest = pointer.substring(OpenApiValue.schemaPointer.length);
+    return rest.contains('/') ? null : _unescape(rest);
+  }
+
+  static String _escape(String segment) => segment.replaceAll('~', '~0').replaceAll('/', '~1');
+
+  static String _unescape(String segment) => segment.replaceAll('~1', '/').replaceAll('~0', '~');
+
+  static Map<String, Object?> _map(Object? node) => node is Map<String, Object?> ? node : const {};
+
+  static List<Object?> _list(Map<String, Object?> node, String key) => switch (node[key]) {
+    final List<Object?> list => list,
+    _ => const [],
+  };
+
+  static String? _string(Map<String, Object?> node, String key) => switch (node[key]) {
+    final String text => text,
+    _ => null,
+  };
+
+  static int? _int(Map<String, Object?> node, String key) => switch (node[key]) {
+    final int value => value,
+    _ => null,
+  };
+}
+
+/// The type of a schema, with whether it may be null, its constraints and its description.
+final class _Typed {
+  final TypeIR type;
+  final bool nullable;
+  final ConstraintIR constraints;
+  final String? description;
+
+  const _Typed(
+    this.type, {
+    this.nullable = false,
+    this.constraints = ConstraintIR.none,
+    this.description,
+  });
+
+  /// A function that gives a type the other parts.
+  static _Typed Function(TypeIR type) of({
+    required bool nullable,
+    required ConstraintIR constraints,
+    required String? description,
+  }) =>
+      (type) => _Typed(type, nullable: nullable, constraints: constraints, description: description);
+}

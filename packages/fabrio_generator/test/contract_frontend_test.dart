@@ -38,13 +38,18 @@ const sourcesContract = '$fixtures/sources/sources.rialto.yaml';
   return (ir: ir, problems: problems.all);
 }
 
+/// The source, suffix and base path of each of [apis], in their order.
+List<(String, String, String)> summary(List<ApiIR> apis) => [
+  for (final api in apis) (api.source, api.suffix, api.basePath),
+];
+
 void main() {
   test('the name of the contract, and the current OpenAPI source only', () {
     final (:ir, :problems) = read(sourcesContract);
     expect(problems, isEmpty);
     expect(ir.name, 'shipment');
     // apiV1 is deprecated, and events is no OpenAPI source.
-    expect(ir.apis, [const ApiIR(source: 'api', suffix: '', basePath: '/v2')]);
+    expect(summary(ir.apis), [('api', '', '/v2')]);
   });
 
   test('a contract without sources is a client of no API', () {
@@ -58,7 +63,7 @@ void main() {
     test('sources selects the OpenAPI sources the app calls, deprecated ones too', () {
       final (:ir, :problems) = read(sourcesContract, const {'sources': 'apiV1'});
       expect(problems, isEmpty);
-      expect(ir.apis, [const ApiIR(source: 'apiV1', suffix: '', basePath: '/v1')]);
+      expect(summary(ir.apis), [('apiV1', '', '/v1')]);
     });
 
     test('several sources need a suffix each', () {
@@ -71,10 +76,7 @@ void main() {
 
       final both = read(sourcesContract, const {'sources': 'api,apiV1', 'api.suffix': 'V2', 'apiV1.suffix': 'V1'});
       expect(both.problems, isEmpty);
-      expect(both.ir.apis, [
-        const ApiIR(source: 'api', suffix: 'V2', basePath: '/v2'),
-        const ApiIR(source: 'apiV1', suffix: 'V1', basePath: '/v1'),
-      ]);
+      expect(summary(both.ir.apis), [('api', 'V2', '/v2'), ('apiV1', 'V1', '/v1')]);
     });
 
     test('basePath replaces the path of the first server', () {
@@ -94,7 +96,7 @@ void main() {
 
       final once = read(sourcesContract, const {'sources': 'api,api'});
       expect(once.problems, isEmpty);
-      expect(once.ir.apis, [const ApiIR(source: 'api', suffix: '', basePath: '/v2')]);
+      expect(summary(once.ir.apis), [('api', '', '/v2')]);
     });
 
     test('sources without a name calls no source', () {
@@ -119,7 +121,7 @@ void main() {
         'events.suffix': 'Events',
       });
       expect(problems, isEmpty);
-      expect(ir.apis, [const ApiIR(source: 'api', suffix: '', basePath: '/v2')]);
+      expect(summary(ir.apis), [('api', '', '/v2')]);
     });
 
     test('a source that is unknown or no OpenAPI source is reported', () {
@@ -222,6 +224,49 @@ void main() {
       problems: Problems.at((pointer) => Location(file: pointer), sources),
       options: const {'sources': 'api'},
     ).read();
-    expect(api.apis, [const ApiIR(source: 'api', suffix: '', basePath: '/v1')]);
+    expect(summary(api.apis), [('api', '', '/v1')]);
+  });
+
+  test('a source named contract, in any case, would overwrite the file of the whole contract', () {
+    for (final name in ['contract', 'Contract']) {
+      final contract = document(
+        'm.rialto.yaml',
+        text:
+            '''
+rialto: "1.0.0"
+info: {name: models, version: 1.0.0}
+sources:
+  $name: {kind: openapi, path: openapi.yaml, version: 1.0.0, status: current}
+''',
+      );
+      final sources = Sources({});
+      final problems = Problems(contract, sources);
+      final ir = ContractFrontend(contract: Contract(contract.root), sources: sources, problems: problems).read();
+      expect(ir.apis, isEmpty);
+      expect(problems.all.single.message, 'a source named "$name" would overwrite contract/contract.g.dart');
+      expect(problems.all.single.location.pointer, '/sources/$name');
+    }
+  });
+
+  test('two sources that would share a directory fail at the second', () {
+    final contract = document(
+      'm.rialto.yaml',
+      text: '''
+rialto: "1.0.0"
+info: {name: models, version: 1.0.0}
+sources:
+  aBC: {kind: openapi, path: openapi.yaml, version: 1.0.0, status: current}
+  aBc: {kind: openapi, path: openapi.yaml, version: 1.0.0, status: current}
+  abc: {kind: openapi, path: openapi.yaml, version: 1.0.0, status: current}
+''',
+    );
+    final sources = Sources({});
+    final problems = Problems(contract, sources);
+    ContractFrontend(contract: Contract(contract.root), sources: sources, problems: problems).read();
+    final shared = [
+      for (final problem in problems.all)
+        if (problem.message.contains('would both be generated')) (problem.location.pointer, problem.message),
+    ];
+    expect(shared, [('/sources/aBc', 'the sources "aBC" and "aBc" would both be generated into contract/a_bc')]);
   });
 }

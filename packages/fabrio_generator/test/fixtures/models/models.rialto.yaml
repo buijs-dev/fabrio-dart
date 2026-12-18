@@ -1,0 +1,30 @@
+# The models of one OpenAPI source: every kind of schema that becomes a model or a type of a property, typed by the
+# contract where a mapping says more than OpenAPI.
+rialto: "1.0.0"
+info: {name: models, version: 1.0.0}
+sources:
+  api: {kind: openapi, path: openapi.yaml, version: 1.0.0, status: current}
+types:
+  Parcel:
+    kind: entity
+    description: A parcel of the contract.
+    identity: [id]
+    properties:
+      id: {type: uuid}
+      label: {type: string}
+      weight: {type: 'decimal(8,3)', description: The weight in kilograms.}
+      big: {type: int64}
+      memo: {type: string, nullable: true}
+      opensAt: {type: time}
+      status: {type: Status}
+  Status: {kind: enum, description: The state of a parcel., members: [new, done, isKnown], extensible: true}
+mappings:
+  - source: api#/components/schemas/Parcel
+    target: Parcel
+    direction: toTarget
+    properties:
+      memo: {source: note}
+      status: {members: {new: new, done: done, isKnown: isKnown}, unknown: keep}
+  - source: api#/components/schemas/Status
+    target: Status
+    direction: toTarget

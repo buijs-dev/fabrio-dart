@@ -1,6 +1,11 @@
 include: package:lints/recommended.yaml
 
 analyzer:
+  # The frozen output of the generator, which reference_test.dart compares with; it is no code of this workspace.
+  exclude:
+    - packages/fabrio_generator/test/reference/expected/**
+    # Code that runs against generated code, in the package of compile_test.dart, which analyzes it there.
+    - packages/fabrio_generator/test/fixtures/models/check/**
   language:
     strict-casts: true
     strict-inference: true

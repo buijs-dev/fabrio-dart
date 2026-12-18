@@ -9,11 +9,16 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-/// The client generator of Fabrio. Slice 0 holds its first stage: a Rialto contract to the client IR
-/// ([ContractFrontend], [ClientIR]), at the level of the contract format. The profiles add to the IR one slice each;
-/// the planners, the renderers and the generator itself (with `rialto_generator`) follow in their slices.
+/// The client generator of Fabrio: a Rialto contract to the Dart code of a client ([FabrioGenerator]).
+///
+/// [ContractFrontend] reads a contract into the [ClientIR]; [ContractRenderer] renders it, and [GeneratedFormatter]
+/// formats the result. Slice 1 generates the models of each OpenAPI source; the profiles add to the IR and to the
+/// renderers one slice each.
 library;
 
 export 'src/contract/contract_frontend.dart';
 export 'src/contract/ir.dart';
+export 'src/generator.dart';
 export 'src/problems.dart';
+export 'src/render/contract_renderer.dart';
+export 'src/render/generated_file.dart';
