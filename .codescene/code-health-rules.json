@@ -97,6 +97,16 @@
           "weight": 0
         }
       ]
+    },
+    {
+      "matching_content_path": "packages/fabrio_core/lib/src/temporal/**",
+      "matching_content_path_doc": "The dates and times read and write text by offsets into it, and keep a date as one packed int: plain ints, deliberately, for speed (benchmark/temporal_benchmark.dart). Types around them would only be there for this rule.",
+      "rules": [
+        {
+          "name": "Primitive Obsession",
+          "weight": 0
+        }
+      ]
     }
   ]
 }
