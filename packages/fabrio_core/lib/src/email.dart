@@ -22,6 +22,9 @@ extension type const Email.trusted(String value) implements Object {
   static const _at = 0x40; // '@'
   static const _del = 0x7F; // ASCII DEL control character
   static const _nel = 0x85; // First non-ASCII whitespace code unit (U+0085 NEXT LINE)
+  static const _enQuad = 0x2000; // First code unit of the block General Punctuation (U+2000 EN QUAD)
+  static const _hairSpace = 0x200A; // Last of the run of spaces that starts the block (U+200A HAIR SPACE)
+  static const _lastGeneralPunctuation = 0x206F; // Last code unit of the block General Punctuation
 
   /// Throws a [FormatException] for text that is no e-mail address.
   factory Email.parse(String source) => tryParse(source) ?? (throw FormatException('Invalid e-mail address', source));
@@ -29,46 +32,59 @@ extension type const Email.trusted(String value) implements Object {
   /// Null for text that is no e-mail address; surrounding whitespace is left out.
   static Email? tryParse(String source) {
     final trimmed = source.trim();
-    final length = trimmed.length;
-    if (length < _minLength) {
+    if (trimmed.length < _minLength) {
       return null;
     }
 
-    var hasAt = false;
-    var hasDot = false;
-    // True right after '@' or '.', where the next domain character must start a label rather than be a '.'.
-    // Rejects leading (`a@.b.nl`), consecutive (`a@b..nl`), and trailing (`a@b.nl.`) dots in the domain.
-    var expectDomainLabelChar = false;
+    // The local part ends at the first '@' and may not be empty (`@b.nl`).
+    final at = _localPartEnd(trimmed);
+    if (at <= 0) {
+      return null;
+    }
 
-    for (var i = 0; i < length; i++) {
-      final codeUnit = trimmed.codeUnitAt(i);
-      if (_isSpaceOrControl(codeUnit)) {
-        return null;
+    return _isDomain(trimmed, at + 1) ? Email.trusted(trimmed) : null;
+  }
+
+  /// The index of the first '@' in [text], or -1 when there is none or whitespace or a control character comes before
+  /// it.
+  static int _localPartEnd(String text) {
+    for (var i = 0; i < text.length; i++) {
+      final codeUnit = text.codeUnitAt(i);
+      if (codeUnit == _at) {
+        return i;
       }
 
-      if (codeUnit == _at) {
-        // Reject a second '@' or an empty local part (`@b.nl`).
-        if (hasAt || i == 0) {
-          return null;
-        }
-
-        hasAt = true;
-        expectDomainLabelChar = true;
-      } else if (hasAt) {
-        if (codeUnit == _dot) {
-          if (expectDomainLabelChar) {
-            return null;
-          }
-          hasDot = true;
-          expectDomainLabelChar = true;
-        } else {
-          expectDomainLabelChar = false;
-        }
+      if (_isSpaceOrControl(codeUnit)) {
+        return -1;
       }
     }
 
-    // Valid when the domain contains at least one dot and does not end with a dot.
-    return hasDot && !expectDomainLabelChar ? Email.trusted(trimmed) : null;
+    return -1;
+  }
+
+  /// Whether the code units of [text] from [start] are a domain: no whitespace, no control character, no second '@',
+  /// and at least one dot, each between two labels.
+  static bool _isDomain(String text, int start) {
+    var hasDot = false;
+    // True at the start and right after '.', where the next character must start a label rather than be a '.'.
+    // Rejects leading (`a@.b.nl`), consecutive (`a@b..nl`), and trailing (`a@b.nl.`) dots in the domain.
+    var expectLabelChar = true;
+    for (var i = start; i < text.length; i++) {
+      final codeUnit = text.codeUnitAt(i);
+      if (codeUnit == _at || _isSpaceOrControl(codeUnit)) {
+        return false;
+      }
+
+      final isDot = codeUnit == _dot;
+      if (isDot && expectLabelChar) {
+        return false;
+      }
+
+      hasDot = hasDot || isDot;
+      expectLabelChar = isDot;
+    }
+
+    return hasDot && !expectLabelChar;
   }
 
   /// Whether [codeUnit] is whitespace or an ASCII control character.
@@ -79,15 +95,30 @@ extension type const Email.trusted(String value) implements Object {
       codeUnit <= _space || codeUnit == _del || (codeUnit >= _nel && _isUnicodeSpace(codeUnit));
 
   /// Whether a non-ASCII [codeUnit] is Unicode whitespace (matches Dart's [String.trim]).
-  static bool _isUnicodeSpace(int codeUnit) =>
+  static bool _isUnicodeSpace(int codeUnit) {
+    if (codeUnit < _enQuad) {
+      return _isLatinOrOghamSpace(codeUnit);
+    }
+
+    return codeUnit <= _lastGeneralPunctuation ? _isGeneralPunctuationSpace(codeUnit) : _isCjkOrBomSpace(codeUnit);
+  }
+
+  /// Whether [codeUnit], below U+2000, is Unicode whitespace.
+  static bool _isLatinOrOghamSpace(int codeUnit) =>
       codeUnit == 0x0085 || // NEXT LINE (NEL)
       codeUnit == 0x00A0 || // NO-BREAK SPACE
-      codeUnit == 0x1680 || // OGHAM SPACE MARK
-      (codeUnit >= 0x2000 && codeUnit <= 0x200A) || // EN QUAD .. HAIR SPACE
+      codeUnit == 0x1680; // OGHAM SPACE MARK
+
+  /// Whether [codeUnit], in the block General Punctuation (U+2000–U+206F), is Unicode whitespace.
+  static bool _isGeneralPunctuationSpace(int codeUnit) =>
+      codeUnit <= _hairSpace || // EN QUAD .. HAIR SPACE
       codeUnit == 0x2028 || // LINE SEPARATOR
       codeUnit == 0x2029 || // PARAGRAPH SEPARATOR
       codeUnit == 0x202F || // NARROW NO-BREAK SPACE
-      codeUnit == 0x205F || // MEDIUM MATHEMATICAL SPACE
+      codeUnit == 0x205F; // MEDIUM MATHEMATICAL SPACE
+
+  /// Whether [codeUnit], above U+206F, is Unicode whitespace.
+  static bool _isCjkOrBomSpace(int codeUnit) =>
       codeUnit == 0x3000 || // IDEOGRAPHIC SPACE
       codeUnit == 0xFEFF; // ZERO WIDTH NO-BREAK SPACE (BOM)
 }

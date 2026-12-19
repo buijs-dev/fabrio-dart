@@ -188,6 +188,7 @@ final class _Case {
     required this.yardstick,
   });
 
+  /// Compares [a] with [b], with each.
   factory _Case.equals({
     required String name,
     required double budget,
@@ -200,16 +201,21 @@ final class _Case {
     yardstick: () => LookupEquality.equals(a, b),
   );
 
+  /// Hashes [value], with each.
   factory _Case.hash({
     required String name,
     required double budget,
     required Object? value,
-  }) => _Case(
-    name: name,
-    budget: budget,
-    subject: () => DeepEquality.hash(value).isEven,
-    yardstick: () => LookupEquality.hash(value).isEven,
-  );
+  }) {
+    bool subject() => DeepEquality.hash(value).isEven;
+    bool yardstick() => LookupEquality.hash(value).isEven;
+    return _Case(
+      name: name,
+      budget: budget,
+      subject: subject,
+      yardstick: yardstick,
+    );
+  }
 }
 
 /// The times of one case, in nanoseconds per call.

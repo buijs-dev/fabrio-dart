@@ -30,14 +30,20 @@ extension type const Uuid.trusted(String value) implements Object {
   /// Null for text that is no UUID; upper-case digits become lower-case.
   static Uuid? tryParse(String source) {
     // Fast-fail on wrong length or missing hyphens in the 8-4-4-4-12 positions.
-    if (source.length != _length ||
-        source.codeUnitAt(8) != _hyphen ||
-        source.codeUnitAt(13) != _hyphen ||
-        source.codeUnitAt(18) != _hyphen ||
-        source.codeUnitAt(23) != _hyphen) {
+    if (source.length != _length || !_hasHyphens(source)) {
       return null;
     }
 
+    // Avoid allocating a new string when the input is already lower-case.
+    return switch (_hasUpperDigit(source)) {
+      null => null,
+      true => Uuid.trusted(source.toLowerCase()),
+      false => Uuid.trusted(source),
+    };
+  }
+
+  /// Whether a digit of [source] is upper-case, or null when one is no hexadecimal digit.
+  static bool? _hasUpperDigit(String source) {
     var hasUpper = false;
     for (var i = 0; i < _length; i++) {
       if (_isHyphenIndex(i)) {
@@ -54,9 +60,16 @@ extension type const Uuid.trusted(String value) implements Object {
       return null;
     }
 
-    // Avoid allocating a new string when the input is already lower-case.
-    return Uuid.trusted(hasUpper ? source.toLowerCase() : source);
+    return hasUpper;
   }
+
+  /// Whether [source], of the canonical length, has a hyphen at each position of the `8-4-4-4-12` layout.
+  @pragma('vm:prefer-inline')
+  static bool _hasHyphens(String source) =>
+      source.codeUnitAt(8) == _hyphen &&
+      source.codeUnitAt(13) == _hyphen &&
+      source.codeUnitAt(18) == _hyphen &&
+      source.codeUnitAt(23) == _hyphen;
 
   /// Hyphen positions in the canonical `8-4-4-4-12` layout.
   @pragma('vm:prefer-inline')

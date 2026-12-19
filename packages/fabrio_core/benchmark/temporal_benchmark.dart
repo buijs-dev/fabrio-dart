@@ -80,29 +80,37 @@ const _compiled = bool.fromEnvironment('dart.vm.product');
 /// The calls that answered true: counting them keeps the calls from being compiled away.
 var _sink = 0;
 
+/// The texts that the cases read, four of each.
+const _dates = ['2026-10-31', '1999-02-28', '2024-02-29', '0812-03-04'];
+const _times = ['09:30:00', '23:59:59.999999999', '00:00:00.5', '12:15:30.123'];
+const _offsets = ['+01:00', 'Z', '-05:30', '+13:45'];
+const _zones = ['Europe/Amsterdam', 'UTC', 'Asia/Kolkata', 'Pacific/Chatham'];
+
 List<_Case> _cases() {
-  const dates = ['2026-10-31', '1999-02-28', '2024-02-29', '0812-03-04'];
-  const times = ['09:30:00', '23:59:59.999999999', '00:00:00.5', '12:15:30.123'];
-  const offsets = ['+01:00', 'Z', '-05:30', '+13:45'];
-  const zones = ['Europe/Amsterdam', 'UTC', 'Asia/Kolkata', 'Pacific/Chatham'];
-  final local = [for (var i = 0; i < 4; i++) '${dates[i]}T${times[i]}'];
-  final offset = [for (var i = 0; i < 4; i++) '${local[i]}${offsets[i]}'];
-  final zoned = [for (var i = 0; i < 4; i++) '${offset[i]}[${zones[i]}]'];
-  final midnight = [for (final time in times) '1970-01-01T$time'];
-  final parsedOffsets = [for (final text in offset) OffsetDateTime.parse(text)];
-  final parsedDateTimes = [for (final text in offset) DateTime.parse(text)];
+  final local = [for (var i = 0; i < 4; i++) '${_dates[i]}T${_times[i]}'];
+  final offset = [for (var i = 0; i < 4; i++) '${local[i]}${_offsets[i]}'];
+  return [
+    ..._readCases(local, offset),
+    ..._valueCases(offset),
+  ];
+}
+
+/// The cases that read text: the [local] and [offset] date-times are built from the texts above.
+List<_Case> _readCases(List<String> local, List<String> offset) {
+  final zoned = [for (var i = 0; i < 4; i++) '${offset[i]}[${_zones[i]}]'];
+  final midnight = [for (final time in _times) '1970-01-01T$time'];
   return [
     _Case.read(
       name: 'read a date',
       budget: 0.02,
-      texts: dates,
+      texts: _dates,
       subject: (text) => LocalDate.tryParse(text) != null,
       yardstick: (text) => DateTime.tryParse(text) != null,
     ),
     _Case.read(
       name: 'read a time',
       budget: 0.03,
-      texts: times,
+      texts: _times,
       subject: (text) => LocalTime.tryParse(text) != null,
       yardstick: (text) => DateTime.tryParse(text) != null,
       yardstickTexts: midnight,
@@ -135,7 +143,7 @@ List<_Case> _cases() {
       texts: const ['P1Y2M10D', 'P3M', '-P1Y', 'P-1Y-2M-3D'],
       subject: (text) => Period.tryParse(text) != null,
       yardstick: (text) => DateTime.tryParse(text) != null,
-      yardstickTexts: dates,
+      yardstickTexts: _dates,
     ),
     _Case.read(
       name: 'reject a date-time that is no offset date-time',
@@ -144,6 +152,14 @@ List<_Case> _cases() {
       subject: (text) => OffsetDateTime.tryParse(text) == null,
       yardstick: (text) => DateTime.tryParse(text) != null,
     ),
+  ];
+}
+
+/// The cases that write or compare the values of the [offset] date-times.
+List<_Case> _valueCases(List<String> offset) {
+  final parsedOffsets = [for (final text in offset) OffsetDateTime.parse(text)];
+  final parsedDateTimes = [for (final text in offset) DateTime.parse(text)];
+  return [
     _Case.of(
       name: 'write an offset date-time',
       budget: 0.17,

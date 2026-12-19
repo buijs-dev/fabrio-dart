@@ -154,7 +154,7 @@ abstract final class Json {
   /// An integer. On the web a number is a double: one beyond ±2^53 is not exact there, so it fails, as an int64 does.
   static int integerValue(Object? json) {
     final value = _asInt(json);
-    if (value == null || (_web && value.abs() > _maxSafe)) {
+    if (value == null || _isUnsafeOnWeb(value)) {
       throw JsonDecodeException('integer', json);
     }
 
@@ -174,7 +174,7 @@ abstract final class Json {
       throw JsonDecodeException('int64', json);
     }
 
-    if (_web && value.abs() > _maxSafe) {
+    if (_isUnsafeOnWeb(value)) {
       throw JsonDecodeException('int64 within ±2^53 on the web', json);
     }
 
@@ -285,17 +285,22 @@ abstract final class Json {
   // On the VM, every `int` is already an exact signed 64-bit integer (avoiding `truncateToDouble()`, which loses
   // precision beyond ±2^53). On the web, every number is a double and infinity is an `int` too, so we require a
   // finite integral value. Doubles outside signed 64-bit range are rejected instead of being clamped by `toInt()`.
-  static int? _asInt(Object? value) {
-    if (!_web && value is int) {
-      return value;
-    }
+  static int? _asInt(Object? value) => switch (value) {
+    final int integer when !_web => integer,
+    final num number when _isIntegral(number) && _fitsInt64(number) => number.toInt(),
+    _ => null,
+  };
 
-    if (value is num && value.isFinite && value == value.truncateToDouble()) {
-      if (_web || (value >= _minInt64Double && value < _maxInt64ExclusiveDouble)) {
-        return value.toInt();
-      }
-    }
+  /// Whether [value] is a finite number without a fraction.
+  @pragma('vm:prefer-inline')
+  static bool _isIntegral(num value) => value.isFinite && value == value.truncateToDouble();
 
-    return null;
-  }
+  /// Whether the integral [value] fits a signed 64-bit integer; on the web every number does, as an int there is a
+  /// double.
+  @pragma('vm:prefer-inline')
+  static bool _fitsInt64(num value) => _web || (value >= _minInt64Double && value < _maxInt64ExclusiveDouble);
+
+  /// Whether [value] is beyond ±2^53 on the web, where a number that large is not exact.
+  @pragma('vm:prefer-inline')
+  static bool _isUnsafeOnWeb(int value) => _web && value.abs() > _maxSafe;
 }
