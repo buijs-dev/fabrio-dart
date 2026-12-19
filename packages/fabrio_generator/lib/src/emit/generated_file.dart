@@ -61,6 +61,10 @@ final class GeneratedFormatter {
 
   /// [files] formatted, in one run of `dart format`. Throws a [GeneratedCodeException] when one does not parse.
   List<GeneratedFile> formatAll(List<GeneratedFile> files) {
+    if (files.isEmpty) {
+      return const [];
+    }
+
     final directory = Directory.systemTemp.createTempSync('fabrio_format');
     try {
       for (final (index, file) in files.indexed) {

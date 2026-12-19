@@ -1,4 +1,6 @@
 # Fabrio Generator
+[![](https://img.shields.io/badge/Buijs-Software-blue)](https://buijs.dev/)
+[![GitHub](https://img.shields.io/github/license/buijs-dev/fabrio-dart?color=black)](https://github.com/buijs-dev/fabrio-dart/blob/main/LICENSE)
 
 The client generator of Fabrio: in the end, the Dart client and Flutter views of a
 [Rialto contract](https://github.com/buijs-dev/rialto-spec), on the runtime packages of Fabrio.

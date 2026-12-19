@@ -66,6 +66,7 @@ components:
         values: {type: array, items: {}}
         labels: {type: object, additionalProperties: {type: string}}
         event: {$ref: '#/components/schemas/Event'}
+        floor: {type: integer, format: int32, exclusiveMinimum: true}
     Event:
       type: object
       required: [payload]

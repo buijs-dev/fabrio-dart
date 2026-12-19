@@ -50,7 +50,8 @@ final class ZonedDateTime implements Comparable<ZonedDateTime> {
     int offsetSeconds, [
     String? zone,
   ]) {
-    if (offsetSeconds.abs() > Temporal.maxOffsetSeconds) {
+    // Not abs(): the smallest int has no positive counterpart, and its abs() is itself.
+    if (offsetSeconds < -Temporal.maxOffsetSeconds || offsetSeconds > Temporal.maxOffsetSeconds) {
       throw ArgumentError.value(offsetSeconds, 'offsetSeconds', 'Not within ±18:00');
     }
 

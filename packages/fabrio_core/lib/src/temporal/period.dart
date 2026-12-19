@@ -53,7 +53,8 @@ final class Period {
       throw ArgumentError('Parts of both signs: ${years}Y ${months}M ${days}D');
     }
 
-    if (years.abs() > _maxPart || months.abs() > _maxPart || days.abs() > _maxPart) {
+    // Not abs(): the smallest int has no positive counterpart, and its abs() is itself.
+    if (_beyond(years) || _beyond(months) || _beyond(days)) {
       throw ArgumentError('A part beyond 2^31 - 1: ${years}Y ${months}M ${days}D');
     }
 
@@ -176,4 +177,6 @@ final class Period {
     final d = negative ? -days : days;
     return '${negative ? '-' : ''}P${y == 0 ? '' : '${y}Y'}${m == 0 ? '' : '${m}M'}${d == 0 ? '' : '${d}D'}';
   }
+
+  static bool _beyond(int part) => part < -_maxPart || part > _maxPart;
 }

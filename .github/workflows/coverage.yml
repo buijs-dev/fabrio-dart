@@ -1,0 +1,17 @@
+name: Coverage
+
+# Runs the tests of every package with line and branch coverage and uploads the reports to Codecov, on the Dart SDK that
+# mise.toml pins. The workspace takes rialto_generator from git (dependency_overrides in pubspec.yaml).
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    uses: buijs-dev/ci-templates/.github/workflows/dart-coverage.yml@main
+    secrets: inherit

@@ -115,6 +115,17 @@ void main() {
       expect(ir.apis.single.suffix, 'Shipment');
     });
 
+    test('a suffix that cannot end the name of a class fails', () {
+      for (final suffix in ['v2-beta', 'V 2', r'V$2']) {
+        final (:ir, :problems) = read(sourcesContract, {'api.suffix': suffix});
+        expect(ir.apis, isEmpty, reason: suffix);
+        expect(problems.map((p) => p.message), [contains('cannot end the name of a Dart class')], reason: suffix);
+        expect(problems.single.location.pointer, '/sources/api');
+      }
+
+      expect(read(sourcesContract, const {'api.suffix': 'V2_beta'}).problems, isEmpty);
+    });
+
     test('options the frontend does not read are left to the other stages, also those of a source not called', () {
       final (:ir, :problems) = read(sourcesContract, const {
         'package': 'shipment_client',

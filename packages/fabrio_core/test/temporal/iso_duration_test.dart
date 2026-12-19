@@ -80,6 +80,16 @@ void main() {
       }
 
       expect(() => IsoDuration.ofSeconds(9223372036, 854775808), throwsArgumentError);
+      expect(IsoDuration.ofSeconds(9223372037, -145224193), IsoDuration.ofSeconds(9223372036, 854775807));
     });
+
+    test('rejects the ints at the ends of 64 bits, where abs() and a carry wrap around', () {
+      // Not literals: on the web they cannot be written.
+      final smallest = int.parse('-9223372036854775808');
+      final largest = int.parse('9223372036854775807');
+      expect(() => IsoDuration.ofSeconds(smallest), throwsArgumentError);
+      expect(() => IsoDuration.ofSeconds(largest, 1000000000), throwsArgumentError);
+      expect(() => IsoDuration.ofSeconds(0, smallest), throwsArgumentError);
+    }, testOn: 'vm');
   });
 }

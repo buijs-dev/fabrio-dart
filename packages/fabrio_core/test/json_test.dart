@@ -217,8 +217,10 @@ void main() {
       expect(Json.anyValue('x'), 'x');
     });
 
-    test('bytes in base64, and any value unchecked', () {
-      expect(Json.bytesValue('AQID'), [1, 2, 3]);
+    test('bytes in base64, unmodifiable, and any value unchecked', () {
+      final bytes = Json.bytesValue('AQID');
+      expect(bytes, [1, 2, 3]);
+      expect(() => bytes[0] = 9, throwsUnsupportedError);
       expect(() => Json.bytesValue('***'), failsAt(r'$', 'base64'));
       expect(() => Json.bytesValue(1), failsAt(r'$', 'base64'));
       expect(Json.anyValue({'a': 1}), {'a': 1});

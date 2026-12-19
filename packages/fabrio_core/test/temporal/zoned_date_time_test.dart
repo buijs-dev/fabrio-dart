@@ -109,11 +109,19 @@ void main() {
       expect(() => ZonedDateTime(clock, 3600, 'Europe Amsterdam'), throwsArgumentError);
       expect(() => ZonedDateTime(clock, 3600, '+02:00'), throwsArgumentError);
       expect(() => ZonedDateTime(clock, 19 * 3600, 'Europe/Amsterdam'), throwsArgumentError);
+      expect(() => ZonedDateTime(clock, -19 * 3600), throwsArgumentError);
       expect(
         ZonedDateTime(clock, 3600, 'Europe/Amsterdam'),
         ZonedDateTime.parse('2026-01-01T00:00:00+01:00[Europe/Amsterdam]'),
       );
     });
+
+    test('rejects the smallest int as offset, whose abs() is itself', () {
+      // Not a literal: on the web it cannot be written.
+      final smallest = int.parse('-9223372036854775808');
+      expect(() => ZonedDateTime(LocalDateTime(2026, 1, 1), smallest), throwsArgumentError);
+      expect(() => ZonedDateTime(LocalDateTime(2026, 1, 1), smallest, 'Europe/Amsterdam'), throwsArgumentError);
+    }, testOn: 'vm');
 
     test('is equal by clock, offset and zone, and compares by the moment', () {
       final amsterdam = ZonedDateTime.parse('2026-10-31T09:30:00+01:00[Europe/Amsterdam]');

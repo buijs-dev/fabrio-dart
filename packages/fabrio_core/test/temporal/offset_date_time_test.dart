@@ -64,7 +64,14 @@ void main() {
       }
 
       expect(() => OffsetDateTime(LocalDateTime(2026, 1, 1), 18 * 3600 + 1), throwsArgumentError);
+      expect(() => OffsetDateTime(LocalDateTime(2026, 1, 1), -18 * 3600 - 1), throwsArgumentError);
     });
+
+    test('rejects the smallest int as offset, whose abs() is itself', () {
+      // Not a literal: on the web it cannot be written.
+      final smallest = int.parse('-9223372036854775808');
+      expect(() => OffsetDateTime(LocalDateTime(2026, 1, 1), smallest), throwsArgumentError);
+    }, testOn: 'vm');
 
     test('is equal by clock and offset, and compares by the moment', () {
       final amsterdam = OffsetDateTime.parse('2026-10-31T09:30:00+01:00');

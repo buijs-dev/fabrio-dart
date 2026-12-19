@@ -589,8 +589,9 @@ abstract final class Temporal {
   /// Writes `YYYY-MM-DD` of a packed date into [buffer] from [offset]; the end.
   static int writeDate(Uint8List buffer, int offset, int date) {
     final year = yearOf(date);
-    _write2(buffer, offset, year ~/ 100);
-    _write2(buffer, offset + 2, year % 100);
+    final century = _div100(year);
+    _write2(buffer, offset, century);
+    _write2(buffer, offset + 2, year - century * 100);
     buffer[offset + 4] = _hyphen;
     _write2(buffer, offset + 5, monthOf(date));
     buffer[offset + 7] = _hyphen;
@@ -601,11 +602,7 @@ abstract final class Temporal {
   /// Writes `HH:MM:SS` into [buffer] from [offset], and the fraction without trailing zeros; the end.
   static int writeTime(Uint8List buffer, int offset, int nanosecondOfDay) {
     final seconds = nanosecondOfDay ~/ nanosPerSecond;
-    _write2(buffer, offset, seconds ~/ 3600);
-    buffer[offset + 2] = _colon;
-    _write2(buffer, offset + 3, seconds ~/ 60 % 60);
-    buffer[offset + 5] = _colon;
-    _write2(buffer, offset + 6, seconds % 60);
+    _writeClock(buffer, offset, seconds);
     return writeFraction(buffer, offset + 8, nanosecondOfDay - seconds * nanosPerSecond);
   }
 
@@ -617,45 +614,78 @@ abstract final class Temporal {
     }
 
     buffer[offset] = _dot;
-    var value = nanos;
-    var digits = 9;
-    while (value % 10 == 0) {
-      value ~/= 10;
-      digits--;
+    // Divisions, not _div: their products would not fit in the 32 bits of the shifts on the web.
+    final millis = nanos ~/ 1000000;
+    final rest = nanos - millis * 1000000;
+    final micros = rest ~/ 1000;
+    _write3(buffer, offset + 1, millis);
+    _write3(buffer, offset + 4, micros);
+    _write3(buffer, offset + 7, rest - micros * 1000);
+    // Not zero, so a digit that is not zero stops this before the dot.
+    var end = offset + 10;
+    while (buffer[end - 1] == _zero) {
+      end--;
     }
 
-    for (var i = offset + digits; i > offset; i--) {
-      buffer[i] = _zero + value % 10;
-      value ~/= 10;
-    }
-
-    return offset + 1 + digits;
+    return end;
   }
 
   /// `±HH:MM`, and `:SS` when the seconds are not zero.
   static int _writeNumericOffset(Uint8List buffer, int offset, int seconds) {
-    final magnitude = seconds.abs();
     buffer[offset] = seconds < 0 ? _hyphen : _plus;
-    _write2(buffer, offset + 1, magnitude ~/ 3600);
-    buffer[offset + 3] = _colon;
-    _write2(buffer, offset + 4, magnitude ~/ 60 % 60);
-    final rest = magnitude % 60;
-    if (rest == 0) {
+    // Within ±18:00, so within a day, as _writeClock needs.
+    if (_writeClock(buffer, offset + 1, seconds.abs()) == 0) {
       return offset + 6;
     }
 
-    buffer[offset + 6] = _colon;
-    _write2(buffer, offset + 7, rest);
     return offset + 9;
+  }
+
+  /// Writes `HH:MM:SS` of [seconds] within a day into [buffer] from [offset]; the seconds within the minute.
+  static int _writeClock(Uint8List buffer, int offset, int seconds) {
+    final hours = _div3600(seconds);
+    final rest = seconds - hours * 3600;
+    final minutes = _div60(rest);
+    final second = rest - minutes * 60;
+    _write2(buffer, offset, hours);
+    buffer[offset + 2] = _colon;
+    _write2(buffer, offset + 3, minutes);
+    buffer[offset + 5] = _colon;
+    _write2(buffer, offset + 6, second);
+    return second;
+  }
+
+  /// Writes 0..999 as three ASCII digits.
+  @pragma('vm:prefer-inline')
+  static void _write3(Uint8List buffer, int offset, int value) {
+    final hundreds = (value * 41) >> 12;
+    buffer[offset] = _zero + hundreds;
+    _write2(buffer, offset + 1, value - hundreds * 100);
   }
 
   /// Writes 0..99 as two ASCII digits.
   @pragma('vm:prefer-inline')
   static void _write2(Uint8List buffer, int offset, int value) {
-    final tens = value ~/ 10;
+    final tens = (value * 103) >> 10;
     buffer[offset] = _zero + tens;
     buffer[offset + 1] = _zero + value - tens * 10;
   }
+
+  // The quotients of the writers, as a multiplication and a shift: a division by a constant is a division on the
+  // VM, and one of 64 bits is slow on x64. Each holds for every value of its range, and its product fits in 32 bits,
+  // within which the shifts of the web work.
+
+  /// `value ~/ 100` for 0..9999.
+  @pragma('vm:prefer-inline')
+  static int _div100(int value) => (value * 5243) >> 19;
+
+  /// `value ~/ 60` for 0..3599.
+  @pragma('vm:prefer-inline')
+  static int _div60(int value) => (value * 2185) >> 17;
+
+  /// `value ~/ 3600` for 0..86399.
+  @pragma('vm:prefer-inline')
+  static int _div3600(int value) => (value * 37283) >> 27;
 
   /// The end of `UTC`, `GMT` or `UT` at [start], or `-1`.
   static int _prefixEnd(String source, int start) {

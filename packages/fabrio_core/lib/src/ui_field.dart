@@ -14,7 +14,7 @@ import 'dart:collection';
 import 'package:meta/meta.dart';
 
 import 'email.dart';
-import 'deep_equality.dart';
+import 'equality.dart';
 import 'uuid.dart';
 import 'temporal/local_date.dart';
 import 'temporal/offset_date_time.dart';

@@ -11,9 +11,9 @@
 
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'email.dart';
+import 'frozen.dart';
 import 'temporal/instant.dart';
 import 'temporal/iso_duration.dart';
 import 'temporal/local_date.dart';
@@ -121,28 +121,32 @@ abstract final class Json {
   }
 
   /// An unmodifiable list whose items [decode] decodes.
-  static List<T> listValue<T>(Object? json, T Function(Object? json) decode) {
+  static FrozenList<T> listValue<T>(Object? json, T Function(Object? json) decode) {
     if (json is! List<Object?>) {
       throw JsonDecodeException('array', json);
     }
 
-    return UnmodifiableListView(
-      List<T>.generate(json.length, (i) {
-        try {
-          return decode(json[i]);
-        } on JsonDecodeException catch (e) {
-          throw e.at('[$i]');
-        }
-      }, growable: false),
+    return FrozenList.constant(
+      UnmodifiableListView(
+        List<T>.generate(json.length, (i) {
+          try {
+            return decode(json[i]);
+          } on JsonDecodeException catch (e) {
+            throw e.at('[$i]');
+          }
+        }, growable: false),
+      ),
     );
   }
 
   /// An unmodifiable object whose values [decode] decodes (`additionalProperties: <schema>`).
-  static Map<String, T> mapOf<T>(Object? json, T Function(Object? json) decode) {
+  static FrozenMap<String, T> mapOf<T>(Object? json, T Function(Object? json) decode) {
     final source = object(json);
-    return UnmodifiableMapView({
-      for (final entry in source.entries) entry.key: _guard(entry.key, decode, entry.value),
-    });
+    return FrozenMap.constant(
+      UnmodifiableMapView({
+        for (final entry in source.entries) entry.key: _guard(entry.key, decode, entry.value),
+      }),
+    );
   }
 
   static String stringValue(Object? json) => json is String ? json : throw JsonDecodeException('string', json);
@@ -228,17 +232,20 @@ abstract final class Json {
   static IsoDuration durationValue(Object? json) =>
       (json is String ? IsoDuration.tryParse(json) : null) ?? (throw JsonDecodeException('duration', json));
 
+  /// An e-mail address. Unlike the other scalars, surrounding whitespace is left out rather than rejected, as
+  /// [Email.tryParse] does: the address is the same with or without it, and the check is shallow on purpose, as the
+  /// server decides.
   static Email emailValue(Object? json) =>
       (json is String ? Email.tryParse(json) : null) ?? (throw JsonDecodeException('email', json));
 
   static Uri uriValue(Object? json) =>
       (json is String ? Uri.tryParse(json) : null) ?? (throw JsonDecodeException('uri', json));
 
-  /// Base64 (RFC 4648 §4).
-  static Uint8List bytesValue(Object? json) {
+  /// Base64 (RFC 4648 §4), unmodifiable, as every collection a decoder gives.
+  static FrozenBytes bytesValue(Object? json) {
     if (json is String) {
       try {
-        return base64Decode(json);
+        return FrozenBytes.constant(base64Decode(json).asUnmodifiableView());
       } on FormatException {
         // Reported below, as any other value that is no base64.
       }
@@ -248,21 +255,23 @@ abstract final class Json {
   }
 
   /// An object of any values, unmodifiable, also within (`type: object` without a schema of its values).
-  static Map<String, Object?> objectValue(Object? json) =>
-      json is Map<Object?, Object?> ? _frozen(json) : throw JsonDecodeException('object', json);
+  static FrozenMap<String, Object?> objectValue(Object? json) =>
+      json is Map<Object?, Object?> ? FrozenMap.constant(_frozen(json)) : throw JsonDecodeException('object', json);
 
   /// Any JSON value, unchecked: the value of a schema without a type. A list or an object is an unmodifiable copy,
   /// also within, so that changing the document never changes a model.
-  static Object? anyValue(Object? json) => switch (json) {
+  static FrozenJson anyValue(Object? json) => FrozenJson.constant(_any(json));
+
+  static Object? _any(Object? json) => switch (json) {
     final List<Object?> list => UnmodifiableListView(
-      List<Object?>.generate(list.length, (i) => anyValue(list[i]), growable: false),
+      List<Object?>.generate(list.length, (i) => _any(list[i]), growable: false),
     ),
     final Map<Object?, Object?> map => _frozen(map),
     _ => json,
   };
 
   static Map<String, Object?> _frozen(Map<Object?, Object?> map) => UnmodifiableMapView({
-    for (final MapEntry(:key, :value) in map.entries) key.toString(): anyValue(value),
+    for (final MapEntry(:key, :value) in map.entries) key.toString(): _any(value),
   });
 
   static T _guard<T>(String segment, T Function(Object? json) decode, Object? value) {

@@ -25,9 +25,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: stable
+      # The Dart SDK that mise.toml pins.
+      - uses: buijs-dev/ci-templates/.github/actions/setup-dart@main
       - name: rialto-spec at the branch of the same name, else develop
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}

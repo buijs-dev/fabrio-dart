@@ -53,6 +53,12 @@ final class IsoDuration implements Comparable<IsoDuration> {
     int seconds, [
     int nanosecond = 0,
   ]) {
+    // The carry is at most ±9 223 372 037 s: beyond twice the bound no carry brings the sum back, and the sum below
+    // can no longer wrap around 64 bits.
+    if (seconds < -2 * _maxSeconds - 1 || seconds > 2 * _maxSeconds + 1) {
+      throw ArgumentError('Beyond ±9223372036.854775807 s: ${seconds}s ${nanosecond}ns');
+    }
+
     final carry = nanosecond ~/ _nanosPerSecond;
     var whole = seconds + carry;
     var nanos = nanosecond - carry * _nanosPerSecond;

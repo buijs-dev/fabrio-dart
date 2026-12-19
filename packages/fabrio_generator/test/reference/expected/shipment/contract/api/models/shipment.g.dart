@@ -51,7 +51,7 @@ final class Shipment {
 
   final Status state;
 
-  final List<ShipmentLine> lines;
+  final FrozenList<ShipmentLine> lines;
 
   /// The number of lines, counted in every read.
   /// Only in responses (`readOnly`): never sent.
@@ -73,17 +73,17 @@ final class Shipment {
 
   final String label;
 
-  final List<Tag> tags;
+  final FrozenList<Tag> tags;
 
-  final List<TrackingScan> scans;
+  final FrozenList<TrackingScan> scans;
 
-  final List<ShipmentPackage> packages;
+  final FrozenList<ShipmentPackage> packages;
 
   final CustomsDeclaration? customsDeclaration;
 
   final HandlingUnit? handlingUnit;
 
-  final List<String> serviceCodes;
+  final FrozenList<String> serviceCodes;
 
   /// Free note for the driver.
   final String? deliveryNote;
@@ -165,7 +165,6 @@ final class Shipment {
           expectedDelivery == other.expectedDelivery &&
           destination == other.destination &&
           state == other.state &&
-          DeepEquality.equals(lines, other.lines) &&
           lineCount == other.lineCount &&
           warehouse == other.warehouse &&
           recipient == other.recipient &&
@@ -175,14 +174,15 @@ final class Shipment {
           approvedAt == other.approvedAt &&
           rejectionReason == other.rejectionReason &&
           label == other.label &&
+          customsDeclaration == other.customsDeclaration &&
+          handlingUnit == other.handlingUnit &&
+          deliveryNote == other.deliveryNote &&
+          legacyReference == other.legacyReference &&
+          DeepEquality.equals(lines, other.lines) &&
           DeepEquality.equals(tags, other.tags) &&
           DeepEquality.equals(scans, other.scans) &&
           DeepEquality.equals(packages, other.packages) &&
-          customsDeclaration == other.customsDeclaration &&
-          handlingUnit == other.handlingUnit &&
-          DeepEquality.equals(serviceCodes, other.serviceCodes) &&
-          deliveryNote == other.deliveryNote &&
-          legacyReference == other.legacyReference;
+          DeepEquality.equals(serviceCodes, other.serviceCodes);
 
   @override
   int get hashCode => Object.hashAll([

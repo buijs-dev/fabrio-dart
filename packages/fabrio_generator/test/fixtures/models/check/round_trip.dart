@@ -13,7 +13,6 @@
 // JSON text and back, and is equal to what it was. It exits with an error at the first check that fails.
 
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:fabrio_core/fabrio_core.dart';
 import 'package:generated/models/contract/contract.g.dart';
@@ -58,27 +57,27 @@ void main() {
     contact: Email.parse('a@b.nl'),
     site: Uri.parse('https://example.invalid'),
     link: Uri.parse('/parcels/1'),
-    photo: Uint8List.fromList([1, 2, 3]),
+    photo: FrozenBytes.of([1, 2, 3]),
     note: null,
     remark: 'fragile',
     either: 'x',
-    tags: ['a', 'b'],
-    lines: [
-      const Line(
+    tags: FrozenList.of(['a', 'b']),
+    lines: const FrozenList.constant([
+      Line(
         sku: 'a',
         parent: Line(sku: 'b'),
       ),
-    ],
-    matrix: [
-      [1, 2],
-      [3],
-    ],
-    attributes: {'due': LocalDate(2027, 1, 1)},
-    free: {'a': 1},
-    freeToo: {
+    ]),
+    matrix: FrozenList.of([
+      FrozenList.of([1, 2]),
+      FrozenList.of([3]),
+    ]),
+    attributes: FrozenMap.of({'due': LocalDate(2027, 1, 1)}),
+    free: FrozenMap.json({'a': 1}),
+    freeToo: FrozenMap.json({
       'b': [true],
-    },
-    anything: [1, 'two'],
+    }),
+    anything: FrozenJson.of([1, 'two']),
     size: ParcelSize.m,
     outcome: ParcelOutcome.notFound2,
     origin: const Address(city: 'Utrecht', street: 'Oudegracht'),
@@ -89,15 +88,15 @@ void main() {
     dimensions: const ParcelDimensions(width: 10),
     switch$: 'on',
     kind: 'box',
-    kinds: {'first': Status.new$},
+    kinds: const FrozenMap.constant({'first': Status.new$}),
     due: LocalDate(2027, 2, 1),
     pin: Uuid.parse('7c9e6679-7425-40de-944b-e07fc1f90ae7'),
     token: null,
-    records: [
-      {'a': 1},
-    ],
-    values: [1, null, 'x'],
-    labels: {'colour': 'red'},
+    records: FrozenList.of([
+      FrozenMap.json({'a': 1}),
+    ]),
+    values: FrozenList.of([FrozenJson.of(1), FrozenJson.of(null), FrozenJson.of('x')]),
+    labels: const FrozenMap.constant({'colour': 'red'}),
   );
 
   final json = Parcel.encode(parcel);
@@ -187,6 +186,11 @@ void main() {
   check(decoded.hashCode == received.hashCode, 'equal parcels have equal hashes');
   check(decoded != sent, 'different parcels differ');
 
+  const nan = Circle(radius: double.nan);
+  check(nan == const Circle(radius: double.nan), 'a double field that is NaN equals its copy (D5)');
+  check(nan.hashCode == const Circle(radius: double.nan).hashCode, 'and has its hash');
+  check(!ParcelValidation.floor.exclusiveMinimum, 'an exclusive flag without its bound bounds nothing');
+
   final square = roundTrip<Shape>(const ShapeSquare(Square()), Shape.encode, Shape.decode);
   check(square == const ShapeSquare(Square()), 'a variant without properties comes back');
   check(Status.decode('lost').wire == 'lost' && !Status.decode('lost').isKnown, 'an extensible enum keeps a value');
@@ -213,6 +217,45 @@ void main() {
     ].every(throwsUnsupported),
     'a decoded free object or json value cannot be changed, also within',
   );
+  check(
+    [
+      () => parcel.tags.add('c'),
+      () => parcel.matrix!.first.add(4),
+      () => parcel.attributes!['x'] = LocalDate(2027, 1, 2),
+      () => parcel.free!['x'] = 1,
+      () => (parcel.freeToo!['b']! as List<Object?>).add(false),
+      () => parcel.photo![0] = 9,
+    ].every(throwsUnsupported),
+    'a model that was built cannot be changed either, also within',
+  );
+  final tags = ['a'];
+  final built = Parcel(
+    id: parcel.id,
+    label: parcel.label,
+    weight: parcel.weight,
+    sentAt: parcel.sentAt,
+    note: null,
+    tags: FrozenList.of(tags),
+    code: parcel.code,
+    due: null,
+    token: null,
+  );
+  final hash = built.hashCode;
+  tags.add('b');
+  check(
+    built.tags.length == 1 && built.hashCode == hash,
+    'FrozenList.of copies: changing the list it was given changes neither the model nor its hash',
+  );
+  const constant = Event(
+    payload: FrozenJson.constant({
+      'n': [1],
+    }),
+  );
+  check(
+    throwsUnsupported(() => ((constant.payload.value! as Map<String, Object?>)['n']! as List<Object?>).add(2)),
+    'a const model holds const collections, which cannot change',
+  );
+  check(constant == Event.decode(Event.encode(constant)), 'and equals what it decodes to');
   final document = <String, Object?>{
     'payload': {
       'n': [1],

@@ -22,3 +22,5 @@ Each edit follows from a deliberate change of the inputs or of the rules; the re
 | 1 | `client` and `shipment`: every `validation/*.g.dart` | `UiFormat` of `fabrio_core` is `UiFieldFormat`, in the group `UiField*` of the code conventions |
 | 1 | `shipment`: `models/carrier.g.dart`, `models/shipment.g.dart`, `models/shipment_summary.g.dart`, `models/tracking_scan.g.dart` | an `instant` is an `Instant` of `fabrio_core`, to the nanosecond, written in UTC with `Z` (K2.13, K2.14), instead of a `DateTime` |
 | 1 | `shipment`: `validation/shipment_package.g.dart`, `validation/create_shipment_package.g.dart` | `UiFieldValidation` checks `decimal(p,s)` itself: `precision: 8, scale: 3` instead of a comment that points at `Decimal.fits` |
+| 1 | `shipment`: `models/shipment.g.dart` | `==` compares the fields that are one value before the collections, which finds a difference sooner (`fabrio_core/doc/equality.md`, section 5) |
+| 1 | `shipment`: `models/shipment.g.dart` | a list is a `FrozenList` of `fabrio_core`, so that no one can change it while the constructor stays `const` (`fabrio_core/doc/equality.md`, section 5) |

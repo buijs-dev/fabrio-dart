@@ -27,6 +27,12 @@ void main() {
     expect(DartNaming.snake('ParcelLine'), 'parcel_line');
   });
 
+  test('typeName is pascal, never starts with a digit, and is empty without letters or digits', () {
+    expect(DartNaming.typeName('parcel_line'), 'ParcelLine');
+    expect(DartNaming.typeName('2faToken'), 'V2faToken');
+    expect(DartNaming.typeName('---'), '');
+  });
+
   test('member is camel case, never reserved, never starts with a digit, and never empty', () {
     expect(DartNaming.member('sent-at'), 'sentAt');
     expect(DartNaming.member('switch'), r'switch$');

@@ -52,6 +52,14 @@ void main() {
       expect(Period(years: -1, days: 0), Period.parse('-P1Y'));
     });
 
+    test('rejects the smallest int, whose abs() is itself', () {
+      // Not a literal: on the web it cannot be written.
+      final smallest = int.parse('-9223372036854775808');
+      expect(() => Period(years: smallest), throwsArgumentError);
+      expect(() => Period(months: smallest), throwsArgumentError);
+      expect(() => Period(days: smallest), throwsArgumentError);
+    }, testOn: 'vm');
+
     test('rejects other text, time and a part beyond 2^31 - 1', () {
       for (final text in [
         '',

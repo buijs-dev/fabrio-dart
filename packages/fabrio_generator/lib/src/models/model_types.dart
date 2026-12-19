@@ -46,15 +46,24 @@ final class ModelTypes {
       TypeScalarKind.duration => 'IsoDuration',
       TypeScalarKind.email => 'Email',
       TypeScalarKind.uri => 'Uri',
-      TypeScalarKind.bytes => _library('dart:typed_data', 'Uint8List'),
-      TypeScalarKind.json => 'Object?',
+      TypeScalarKind.bytes => 'FrozenBytes',
+      TypeScalarKind.json => 'FrozenJson',
     },
     TypeRefIR(:final schema) => _ref(schema).dartName,
-    TypeListIR(:final item) => 'List<${this.type(item)}>',
-    TypeMapIR(:final value) => 'Map<String, ${value == null ? 'Object?' : this.type(value)}>',
+    TypeListIR(:final item) => 'FrozenList<${this.type(item)}>',
+    TypeMapIR(:final value) => 'FrozenMap<String, ${value == null ? 'Object?' : this.type(value)}>',
   };
 
-  /// Compared and hashed element by element.
+  /// Compared and hashed by `DeepEquality`: a collection, element by element, and a `double`, which equals itself when
+  /// it is NaN, as it does inside a collection (D5).
+  bool usesDeepEquality(TypeIR type) => switch (type) {
+    TypeListIR() || TypeMapIR() => true,
+    TypeScalarIR(:final kind) =>
+      kind == TypeScalarKind.bytes || kind == TypeScalarKind.json || kind == TypeScalarKind.float64,
+    TypeRefIR() => false,
+  };
+
+  /// Compared element by element, which costs more than a comparison of one value.
   bool isCollection(TypeIR type) => switch (type) {
     TypeListIR() || TypeMapIR() => true,
     TypeScalarIR(:final kind) => kind == TypeScalarKind.bytes || kind == TypeScalarKind.json,
@@ -89,6 +98,7 @@ final class ModelTypes {
       ) =>
         '$expression.toString()',
       TypeScalarIR(kind: TypeScalarKind.bytes) => '${_library('dart:convert', 'base64Encode')}($expression)',
+      TypeScalarIR(kind: TypeScalarKind.json) => '$expression.value',
       TypeScalarIR() => expression,
       TypeRefIR(:final schema) => switch (_ref(schema)) {
         SchemaEnumIR() => '$expression.wire',
@@ -151,7 +161,7 @@ final class ModelTypes {
     return property.nullable ? 'Json.nullable(j, $key, $decode)' : 'Json.nested(j, $key, $decode)';
   }
 
-  String _nullable(TypeIR type) => _isJson(type) ? 'Object?' : '${this.type(type)}?';
+  String _nullable(TypeIR type) => '${this.type(type)}?';
 
   static bool _isJson(TypeIR type) => type is TypeScalarIR && type.kind == TypeScalarKind.json;
 

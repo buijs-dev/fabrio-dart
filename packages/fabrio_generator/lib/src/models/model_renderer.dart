@@ -313,17 +313,23 @@ abstract final class ModelRenderer {
       ..writeln('  }');
   }
 
+  /// `==` compares the fields that are one value first, and the collections last, so that it finds a difference sooner;
+  /// the hash takes them in the order of the schema.
   static void _equality(StringBuffer b, SchemaObjectIR schema, ModelTypes types) {
     final name = schema.dartName;
     final properties = schema.properties;
+    final compared = [
+      ...properties.where((property) => !types.isCollection(property.type)),
+      ...properties.where((property) => types.isCollection(property.type)),
+    ];
     b
       ..writeln()
       ..writeln('  @override')
       ..write('  bool operator ==(Object other) => identical(this, other) || other is $name');
-    for (final property in properties) {
+    for (final property in compared) {
       final field = property.dartName;
       b.write(
-        types.isCollection(property.type)
+        types.usesDeepEquality(property.type)
             ? ' && DeepEquality.equals($field, other.$field)'
             : ' && $field == other.$field',
       );
@@ -335,7 +341,7 @@ abstract final class ModelRenderer {
       ..writeln('  @override');
     final parts = [
       for (final property in properties)
-        types.isCollection(property.type) ? 'DeepEquality.hash(${property.dartName})' : property.dartName,
+        types.usesDeepEquality(property.type) ? 'DeepEquality.hash(${property.dartName})' : property.dartName,
     ];
     b.writeln(switch (parts) {
       [] => '  int get hashCode => ($name).hashCode;',
@@ -394,8 +400,9 @@ abstract final class ModelRenderer {
       if (property.type case TypeListIR(unique: true)) 'uniqueItems: true',
       if (c.minimum != null) 'minimum: ${c.minimum}',
       if (c.maximum != null) 'maximum: ${c.maximum}',
-      if (c.exclusiveMinimum) 'exclusiveMinimum: true',
-      if (c.exclusiveMaximum) 'exclusiveMaximum: true',
+      // An exclusive flag of OpenAPI 3.0 without its bound bounds nothing.
+      if (c.exclusiveMinimum && c.minimum != null) 'exclusiveMinimum: true',
+      if (c.exclusiveMaximum && c.maximum != null) 'exclusiveMaximum: true',
       if ((c.precision, c.scale) case (final precision?, final scale?)) ...['precision: $precision', 'scale: $scale'],
       if (c.pattern != null) 'pattern: ${DartNaming.stringLiteral(c.pattern!)}',
       if (_formats[c.format] case final format?) 'format: UiFieldFormat.$format',

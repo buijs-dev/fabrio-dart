@@ -209,6 +209,23 @@ mappings:
       expect(problems, isEmpty);
       expect((models['Parcel']! as SchemaObjectIR).properties.map((property) => property.dartName), ['aB', r'aB$']);
     });
+    test(
+      'a schema key that starts with a digit names a model that does not, and one without letters or digits fails',
+      () {
+        final (:models, :problems) = readModels(
+          ['2faToken', '---'],
+          '''
+    2faToken: {type: object, properties: {}}
+    '---': {type: object, properties: {}}
+''',
+        );
+        expect(described(problems), [
+          'error /components/schemas/---: the schema key "---" has no letter or digit to name a model after',
+        ]);
+        expect(models.keys, ['2faToken']);
+        expect(models['2faToken']!.dartName, 'V2faToken');
+      },
+    );
   });
 
   group('enums', () {
@@ -455,6 +472,46 @@ mappings:
       expect((models['Shape']! as SchemaUnionIR).variants, isEmpty);
       expect(models.keys, ['Shape']);
     });
+    test('without alternatives fails: a union needs a variant', () {
+      final (:models, :problems) = readModels(
+        ['Shape'],
+        '''
+    Shape: {oneOf: [], discriminator: {propertyName: kind}}
+''',
+      );
+      expect(described(problems), ['error /components/schemas/Shape: a union needs at least one variant']);
+      expect((models['Shape']! as SchemaUnionIR).variants, isEmpty);
+    });
+
+    test('two variants with one discriminator value fail, and so do two values of one variant', () {
+      final (:models, :problems) = readModels(
+        ['Shape'],
+        r'''
+    Shape:
+      oneOf:
+        - $ref: '#/components/schemas/Circle'
+        - $ref: '#/components/schemas/Round'
+        - $ref: '#/components/schemas/Square'
+      discriminator:
+        propertyName: kind
+        mapping:
+          Round: '#/components/schemas/Circle'
+          box: '#/components/schemas/Square'
+          block: '#/components/schemas/Square'
+    Circle: {type: object, properties: {}}
+    Round: {type: object, properties: {}}
+    Square: {type: object, properties: {}}
+''',
+      );
+      expect(described(problems), [
+        'error /components/schemas/Shape/discriminator/mapping: the discriminator values "box" and "block" both map '
+            'to #/components/schemas/Square; a variant has one value',
+        'error /components/schemas/Shape/oneOf/1: the variants "Circle" and "Round" both have the discriminator value '
+            '"Round"',
+      ]);
+      final shape = models['Shape']! as SchemaUnionIR;
+      expect(shape.variants.map((variant) => (variant.wire, variant.schema)), [('Round', 'Circle'), ('box', 'Square')]);
+    });
   });
 
   group('wrappers keep what they say', () {
@@ -511,6 +568,39 @@ mappings:
           'error /components/schemas/Parcel/properties/$name/additionalProperties: nullable map values are not supported',
       ]);
       expect(property(models, 'Parcel', 'fine').type, const TypeMapIR(TypeScalarIR(TypeScalarKind.string)));
+    });
+    test('readOnly and writeOnly, through an alias, an allOf of one part and "a schema or null"', () {
+      final (:models, :problems) = readModels(
+        ['Parcel'],
+        r'''
+    Parcel:
+      type: object
+      properties:
+        createdAt: {$ref: '#/components/schemas/CreatedAt'}
+        nested: {$ref: '#/components/schemas/Nested'}
+        wrapped: {allOf: [{$ref: '#/components/schemas/Secret'}]}
+        either: {anyOf: [{type: string, writeOnly: true}, {type: 'null'}]}
+        own: {$ref: '#/components/schemas/Line', readOnly: true}
+        plain: {$ref: '#/components/schemas/Line'}
+    CreatedAt: {type: string, format: date-time, readOnly: true}
+    Nested: {$ref: '#/components/schemas/CreatedAt'}
+    Secret: {type: string, writeOnly: true}
+    Line: {type: object, properties: {}}
+''',
+      );
+      expect(problems, isEmpty);
+      final flags = {
+        for (final property in (models['Parcel']! as SchemaObjectIR).properties)
+          property.wireName: (property.readOnly, property.writeOnly),
+      };
+      expect(flags, {
+        'createdAt': (true, false),
+        'nested': (true, false),
+        'wrapped': (false, true),
+        'either': (false, true),
+        'own': (true, false),
+        'plain': (false, false),
+      });
     });
   });
 
@@ -773,6 +863,51 @@ mappings:
       expect((code.constraints.minimum, code.constraints.maximum, code.constraints.exclusiveMaximum), (2, 3, true));
       expect(code.description, 'A code.');
       expect(property(models, 'Parcel', 'nested').constraints.maxLength, 8);
+    });
+    test('the values of a map take the type of map<K, V> of the contract', () {
+      final (:models, :problems) = readModels(
+        ['Parcel'],
+        r'''
+    Parcel:
+      type: object
+      properties:
+        due: {type: object, additionalProperties: {type: string}}
+        weights: {type: object, additionalProperties: {type: string}}
+''',
+        contract: r'''
+types:
+  Model0:
+    kind: value
+    properties:
+      due: {type: 'map<string, date>'}
+      weights: {type: 'map<string, decimal(8,3)>'}
+''',
+      );
+      expect(problems, isEmpty);
+      expect(property(models, 'Parcel', 'due').type, const TypeMapIR(TypeScalarIR(TypeScalarKind.date)));
+      expect(
+        property(models, 'Parcel', 'weights').type,
+        const TypeMapIR(TypeScalarIR(TypeScalarKind.decimal, string: true)),
+      );
+    });
+
+    test('an exclusive flag of OpenAPI 3.0 next to a reference makes the bound of the alias exclusive', () {
+      final (:models, :problems) = readModels(
+        ['Parcel'],
+        r'''
+    Parcel:
+      type: object
+      properties:
+        flag: {allOf: [{$ref: '#/components/schemas/Count'}], exclusiveMinimum: true, exclusiveMaximum: true}
+        bound: {allOf: [{$ref: '#/components/schemas/Count'}], minimum: 1}
+    Count: {type: integer, minimum: 0, maximum: 9}
+''',
+      );
+      expect(problems, isEmpty);
+      final flag = property(models, 'Parcel', 'flag').constraints;
+      expect((flag.minimum, flag.exclusiveMinimum, flag.maximum, flag.exclusiveMaximum), (0, true, 9, true));
+      final bound = property(models, 'Parcel', 'bound').constraints;
+      expect((bound.minimum, bound.exclusiveMinimum, bound.maximum, bound.exclusiveMaximum), (1, false, 9, false));
     });
   });
 }

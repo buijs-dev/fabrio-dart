@@ -14,6 +14,8 @@
 /// equal numbers are equal values: `Decimal.parse('1.50') == Decimal.parse('1.5')`.
 extension type const Decimal._(String value) implements Object {
   static final _pattern = RegExp(r'^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$');
+  static final _leadingZeros = RegExp('^0+');
+  static final _trailingZeros = RegExp(r'0+$');
 
   /// The largest exponent [tryParse] reads, positive or negative. The text of a decimal has no exponent, so `1e1000`
   /// is a thousand digits; a larger one would let a few bytes of JSON become a string of any length.
@@ -40,8 +42,8 @@ extension type const Decimal._(String value) implements Object {
       digits = digits.padRight(point, '0');
     }
 
-    final whole = digits.substring(0, point).replaceFirst(RegExp('^0+'), '');
-    final fraction = digits.substring(point).replaceFirst(RegExp(r'0+$'), '');
+    final whole = digits.substring(0, point).replaceFirst(_leadingZeros, '');
+    final fraction = digits.substring(point).replaceFirst(_trailingZeros, '');
     final zero = whole.isEmpty && fraction.isEmpty;
     final sign = match[1] == '-' && !zero ? '-' : '';
     return Decimal._('$sign${whole.isEmpty ? '0' : whole}${fraction.isEmpty ? '' : '.$fraction'}');
@@ -107,5 +109,11 @@ extension type const Decimal._(String value) implements Object {
 
   int get _scale => value.contains('.') ? value.length - value.indexOf('.') - 1 : 0;
 
-  int get _integerDigits => value.split('.').first.replaceFirst('-', '').replaceFirst(RegExp('^0+'), '').length;
+  /// The digits before the point, without a sign or leading zeros: the text is canonical, so only `0` has one.
+  int get _integerDigits {
+    final magnitude = _magnitude;
+    final point = magnitude.indexOf('.');
+    final whole = point < 0 ? magnitude.length : point;
+    return whole == 1 && magnitude.codeUnitAt(0) == 0x30 ? 0 : whole;
+  }
 }

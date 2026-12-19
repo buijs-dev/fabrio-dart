@@ -14,8 +14,9 @@
 library;
 
 export 'src/decimal.dart' show Decimal;
-export 'src/deep_equality.dart' show DeepEquality;
+export 'src/equality.dart' show DeepEquality;
 export 'src/email.dart' show Email;
+export 'src/frozen.dart' show FrozenBytes, FrozenJson, FrozenList, FrozenMap;
 export 'src/json.dart' show Json, JsonDecodeException;
 export 'src/temporal/instant.dart' show Instant;
 export 'src/temporal/iso_duration.dart' show IsoDuration;

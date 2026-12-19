@@ -40,6 +40,13 @@ void main() {
   });
 
   test('runs the dart command it is given', () {
-    expect(() => GeneratedFormatter(dart: 'no-such-dart-command').formatAll([]), throwsA(isA<Exception>()));
+    expect(
+      () => GeneratedFormatter(dart: 'no-such-dart-command').formatAll(const [GeneratedFile('a.dart', '')]),
+      throwsA(isA<Exception>()),
+    );
+  });
+
+  test('runs nothing for no files', () {
+    expect(GeneratedFormatter(dart: 'no-such-dart-command').formatAll(const []), isEmpty);
   });
 }

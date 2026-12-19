@@ -47,6 +47,8 @@ void main() {
       expect(Decimal.parse('-0.001').fits(8, 3), isTrue);
       expect(Decimal.parse('0').fits(2, 2), isTrue);
       expect(Decimal.parse('1.5').fits(2, 2), isFalse);
+      expect(Decimal.parse('-10.5').fits(3, 1), isTrue);
+      expect(Decimal.parse('-100').fits(3, 1), isFalse);
     });
 
     test('compares by value, exactly', () {

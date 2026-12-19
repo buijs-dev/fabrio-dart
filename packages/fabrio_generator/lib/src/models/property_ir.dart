@@ -50,7 +50,8 @@ final class PropertyConstraintIR {
     this.scale,
   });
 
-  /// These constraints, with each one that [override] has replaced by it.
+  /// These constraints, with each one that [override] has replaced by it. A bound of [override] comes with its own
+  /// flag; a flag of OpenAPI 3.0 without a bound makes the bound of these exclusive.
   PropertyConstraintIR mergedWith(PropertyConstraintIR override) => PropertyConstraintIR(
     minLength: override.minLength ?? minLength,
     maxLength: override.maxLength ?? maxLength,
@@ -58,8 +59,12 @@ final class PropertyConstraintIR {
     maxItems: override.maxItems ?? maxItems,
     minimum: override.minimum ?? minimum,
     maximum: override.maximum ?? maximum,
-    exclusiveMinimum: override.minimum != null ? override.exclusiveMinimum : exclusiveMinimum,
-    exclusiveMaximum: override.maximum != null ? override.exclusiveMaximum : exclusiveMaximum,
+    exclusiveMinimum: override.minimum != null
+        ? override.exclusiveMinimum
+        : exclusiveMinimum || override.exclusiveMinimum,
+    exclusiveMaximum: override.maximum != null
+        ? override.exclusiveMaximum
+        : exclusiveMaximum || override.exclusiveMaximum,
     pattern: override.pattern ?? pattern,
     format: override.format ?? format,
     precision: override.precision ?? precision,

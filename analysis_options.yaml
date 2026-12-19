@@ -6,6 +6,8 @@ analyzer:
     - packages/fabrio_generator/test/reference/expected/**
     # Code that runs against generated code, in the package of compile_test.dart, which analyzes it there.
     - packages/fabrio_generator/test/fixtures/models/check/**
+    # The checkout of rialto-spec that CI makes; it has its own options and is checked in its own repository.
+    - .rialto-spec/**
   language:
     strict-casts: true
     strict-inference: true

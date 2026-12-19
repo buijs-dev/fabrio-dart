@@ -73,8 +73,14 @@ abstract final class DartNaming {
     ];
   }
 
-  /// `PascalCase`: the name of a class.
+  /// `PascalCase`: a part of the name of a class, which may start with a digit after the part before it.
   static String pascal(String input) => words(input).map(_capitalize).join();
+
+  /// The name of a class: [pascal], never starting with a digit; empty for a name without letters or digits.
+  static String typeName(String input) {
+    final name = pascal(input);
+    return name.startsWith(RegExp('[0-9]')) ? 'V$name' : name;
+  }
 
   /// `snake_case`: the name of a file.
   static String snake(String input) => words(input).join('_');

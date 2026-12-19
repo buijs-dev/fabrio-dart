@@ -37,6 +37,9 @@ final class ContractFrontend {
   /// name would overwrite with its own.
   static const _reserved = 'contract';
 
+  /// What a suffix may hold: it ends the name of a class, and a `$` would start an interpolation in a string of it.
+  static final _suffix = RegExp(r'^[A-Za-z0-9_]*$');
+
   /// A contract that is validated and bundled.
   final Contract contract;
   final Sources sources;
@@ -143,6 +146,16 @@ final class ContractFrontend {
     }
 
     final suffix = options[GeneratorOption.suffix(source)] ?? '';
+    if (!_suffix.hasMatch(suffix)) {
+      problems.error(
+        message: 'the suffix "$suffix" of "$source" cannot end the name of a Dart class',
+        pointer: '/${ContractKey.sources}/$source',
+        hint:
+            'use letters, digits and _ only, for example ${GeneratorOption.suffix(source)}=${DartNaming.pascal(suffix)}',
+      );
+      return null;
+    }
+
     final reader = SchemaReader(
       source: source,
       root: loaded.document.root,

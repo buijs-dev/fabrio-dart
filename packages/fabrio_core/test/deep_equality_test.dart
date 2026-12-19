@@ -13,7 +13,7 @@ import 'dart:collection';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:fabrio_core/src/deep_equality.dart';
+import 'package:fabrio_core/src/equality.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -76,23 +76,124 @@ void main() {
       expect(DeepEquality.hash(point), point.hashCode);
     });
 
-    test('sets and other non-list iterables use their own equality and hash', () {
-      final set = {1, 2};
-      expect(DeepEquality.equals(set, set), isTrue);
-      expect(DeepEquality.equals({1, 2}, {1, 2}), isFalse);
-      expect(DeepEquality.hash(set), set.hashCode);
+    test('sets are equal by their items, in any order', () {
+      final equal = <(Object?, Object?)>[
+        (<Object?>{}, <Object?>{}),
+        ({1, 2}, {2, 1}),
+        (<int>{1, 2}, <num>{2.0, 1}),
+        (HashSet<int>.of([1, 2, 3]), SplayTreeSet<int>.of([3, 2, 1])),
+        (
+          <Object?>{
+            [1],
+            {'a': 1},
+          },
+          <Object?>{
+            {'a': 1.0},
+            [1.0],
+          },
+        ),
+        ({double.nan}, {_nanWithPayload()}),
+        // Items that are equal to each other, which a set of lists can hold: each pairs with one item of the other.
+        (
+          <Object?>{
+            [1],
+            [1],
+          },
+          <Object?>{
+            [1.0],
+            [1],
+          },
+        ),
+      ];
+      for (final (a, b) in equal) {
+        expect(DeepEquality.equals(a, b), isTrue, reason: '$a and $b');
+        expect(DeepEquality.equals(b, a), isTrue, reason: '$b and $a');
+        expect(DeepEquality.hash(a), DeepEquality.hash(b), reason: '$a and $b');
+      }
 
+      final different = <(Object?, Object?)>[
+        ({1, 2}, {1, 3}),
+        ({1}, {1, 2}),
+        (
+          <Object?>{
+            [1],
+            [1],
+          },
+          <Object?>{
+            [1],
+            [2],
+          },
+        ),
+        ({1}, [1]),
+        ({1}, {1: null}),
+        (<Object?>{}, <Object?>[]),
+      ];
+      for (final (a, b) in different) {
+        expect(DeepEquality.equals(a, b), isFalse, reason: '$a and $b');
+        expect(DeepEquality.equals(b, a), isFalse, reason: '$b and $a');
+      }
+    });
+
+    test('a set with a comparison of its own is compared by its items, under this equality', () {
+      final twice = LinkedHashSet<Object?>.identity()
+        ..add(_Point(1, 2))
+        ..add(_Point(1, 2));
+      final twiceToo = LinkedHashSet<Object?>.identity()
+        ..add(_Point(1, 2))
+        ..add(_Point(1, 2));
+      expect(DeepEquality.equals(twice, twiceToo), isTrue);
+      expect(DeepEquality.hash(twice), DeepEquality.hash(twiceToo));
+      expect(DeepEquality.equals(twice, {_Point(1, 2), _Point(3, 4)}), isFalse);
+
+      final caseless = SplayTreeSet<String>((a, b) => a.toLowerCase().compareTo(b.toLowerCase()))..add('A');
+      expect(DeepEquality.equals(caseless, {'a'}), isFalse);
+      expect(DeepEquality.equals({'a'}, caseless), isFalse);
+    });
+
+    test('other iterables that are no list or set use their own equality and hash', () {
       final queue = Queue<int>.of([1, 2]);
       expect(DeepEquality.equals(queue, queue), isTrue);
       expect(DeepEquality.equals(queue, Queue<int>.of([1, 2])), isFalse);
       expect(DeepEquality.equals(queue, [1, 2]), isFalse);
       expect(DeepEquality.equals([1, 2], queue), isFalse);
       expect(DeepEquality.hash(queue), queue.hashCode);
+    });
 
-      expect(DeepEquality.equals({1}, [1]), isFalse);
-      expect(DeepEquality.equals([1], {1}), isFalse);
-      expect(DeepEquality.equals({1}, {1: null}), isFalse);
-      expect(DeepEquality.equals({1: null}, {1}), isFalse);
+    test('a DateTime equals a DateTime of the same moment, in UTC or not', () {
+      final utc = DateTime.utc(2026, 12, 19, 12);
+      final local = utc.toLocal();
+      expect(utc == local, isFalse);
+
+      final equal = <(Object?, Object?)>[
+        (utc, local),
+        ([utc], [local]),
+        ({'a': utc}, {'a': local}),
+        (<Object?, Object?>{utc: 1}, <Object?, Object?>{local: 1}),
+        (<Object?, Object?>{utc: 1, 'a': 2}, <Object?, Object?>{'a': 2, local: 1}),
+        ({utc}, {local}),
+      ];
+      for (final (a, b) in equal) {
+        expect(DeepEquality.equals(a, b), isTrue, reason: '$a and $b');
+        expect(DeepEquality.equals(b, a), isTrue, reason: '$b and $a');
+        expect(DeepEquality.hash(a), DeepEquality.hash(b), reason: '$a and $b');
+      }
+
+      final different = <(Object?, Object?)>[
+        (utc, DateTime.utc(2026, 12, 19, 13)),
+        (utc, utc.microsecondsSinceEpoch),
+        (utc, utc.toIso8601String()),
+      ];
+      for (final (a, b) in different) {
+        expect(DeepEquality.equals(a, b), isFalse, reason: '$a and $b');
+        expect(DeepEquality.equals(b, a), isFalse, reason: '$b and $a');
+      }
+    });
+
+    test('a record uses its own equality, as any other value: a list in it is compared by identity', () {
+      final list = [1];
+      expect(DeepEquality.equals((list,), (list,)), isTrue);
+      expect(DeepEquality.equals(([1],), ([1],)), isFalse);
+      expect(DeepEquality.hash((1, 'a')), (1, 'a').hashCode);
     });
 
     test('special numbers compare and hash consistently', () {
@@ -370,15 +471,6 @@ void main() {
       },
       testOn: 'vm',
     );
-
-    test('a collection that contains itself is not supported: it overflows the stack', () {
-      final a = <Object?>[];
-      final b = <Object?>[];
-      a.add(a);
-      b.add(b);
-      expect(DeepEquality.equals(a, a), isTrue);
-      expect(() => DeepEquality.equals(a, b), throwsA(isA<StackOverflowError>()));
-    });
 
     test('works as equals and hashCode for a HashSet', () {
       final set = HashSet<Object?>(equals: DeepEquality.equals, hashCode: DeepEquality.hash);
@@ -729,6 +821,131 @@ void main() {
     });
   });
 
+  // Values deeper than the call stack, and collections that contain themselves: what the worklist does.
+  group('DeepEquality depth', () {
+    /// [bottom] in [depth] lists, or in maps when [maps], or in both by turns when [both].
+    Object? nested(int depth, Object? bottom, {bool maps = false, bool both = false}) {
+      var value = bottom;
+      for (var i = 0; i < depth; i++) {
+        value = (both ? i.isEven : maps) ? <String, Object?>{'a': value, 'b': i} : <Object?>[i, value];
+      }
+
+      return value;
+    }
+
+    void expectEquals(Object? a, Object? b, Matcher matcher) {
+      expect(DeepEquality.equals(a, b), matcher);
+      expect(DeepEquality.equals(b, a), matcher);
+      if (matcher == isTrue) {
+        expect(DeepEquality.hash(a), DeepEquality.hash(b));
+      }
+    }
+
+    test('values nested deeper than the call stack goes compare and hash', () {
+      const depth = 100000;
+      for (final (maps, both) in [(false, false), (true, false), (false, true)]) {
+        final value = nested(depth, 1, maps: maps, both: both);
+        expectEquals(value, nested(depth, 1.0, maps: maps, both: both), isTrue);
+        expectEquals(value, nested(depth, 2, maps: maps, both: both), isFalse);
+        expectEquals(value, nested(depth + 1, 1, maps: maps, both: both), isFalse);
+      }
+    });
+
+    test('deep maps in another key order and deep sets compare, also on the web, where the call stack is shallow', () {
+      const depth = 1000;
+      Object? reordered(Object? bottom) {
+        var value = bottom;
+        for (var i = 0; i < depth; i++) {
+          value = <String, Object?>{'b': i, 'a': value};
+        }
+
+        return value;
+      }
+
+      Object? sets(Object? bottom) {
+        var value = bottom;
+        for (var i = 0; i < depth; i++) {
+          value = <Object?>{i, value};
+        }
+
+        return value;
+      }
+
+      expectEquals(nested(depth, 1, maps: true), reordered(1.0), isTrue);
+      expectEquals(nested(depth, 1, maps: true), reordered(2), isFalse);
+      expectEquals(sets(1), sets(1.0), isTrue);
+      expectEquals(sets(1), sets(2), isFalse);
+    });
+
+    test('a collection that contains itself equals a value that unfolds to the same, however deep one looks', () {
+      final a = <Object?>[];
+      a.add(a);
+      final b = <Object?>[];
+      b.add(b);
+      final c = <Object?>[];
+      c.add([c]);
+      final d = <Object?>[];
+      final e = <Object?>[d];
+      d.add(e);
+      expectEquals(a, a, isTrue);
+      expectEquals(a, b, isTrue);
+      expectEquals(a, c, isTrue);
+      expectEquals(a, d, isTrue);
+
+      final one = <Object?>[1];
+      one.add(one);
+      final two = <Object?>[1];
+      two.add(two);
+      final other = <Object?>[2];
+      other.add(other);
+      expectEquals(one, two, isTrue);
+      expectEquals(one, other, isFalse);
+      expectEquals(one, a, isFalse);
+    });
+
+    test('maps and sets that contain themselves end too, in any order', () {
+      final m = <String, Object?>{'x': 1};
+      m['self'] = m;
+      final n = <String, Object?>{};
+      n['self'] = n;
+      n['x'] = 1;
+      final o = <String, Object?>{};
+      o['self'] = o;
+      o['x'] = 2;
+      expectEquals(m, n, isTrue);
+      expectEquals(m, o, isFalse);
+
+      final s = <Object?>{1};
+      s.add(s);
+      final t = <Object?>{};
+      t.add(t);
+      t.add(1);
+      final u = <Object?>{2};
+      u.add(u);
+      expectEquals(s, t, isTrue);
+      expectEquals(s, u, isFalse);
+
+      final mixed = <String, Object?>{};
+      mixed['list'] = [
+        <Object?>{mixed},
+      ];
+      final mixedToo = <String, Object?>{};
+      mixedToo['list'] = [
+        <Object?>{mixedToo},
+      ];
+      expectEquals(mixed, mixedToo, isTrue);
+    });
+
+    test('a hash set finds a value that contains itself', () {
+      final a = <Object?>[];
+      a.add(a);
+      final b = <Object?>[];
+      b.add([b]);
+      final set = HashSet<Object?>(equals: DeepEquality.equals, hashCode: DeepEquality.hash)..add(a);
+      expect(set.contains(b), isTrue);
+    });
+  });
+
   // The laws of an equality, checked on random values, and its answers compared with [_reference].
   group('DeepEquality laws', () {
     test('answers as the reference does, in both directions, with equal hashes for equal values', () {
@@ -900,6 +1117,26 @@ void main() {
       expect(keys.hashes, inInclusiveRange(length, 2 * length));
     });
 
+    test('equal sets in the same order compare each item once, and hash nothing', () {
+      final a = {for (var i = 0; i < length; i++) _Counted(i, values)};
+      final b = {for (var i = 0; i < length; i++) _Counted(i, values)};
+      values.reset();
+
+      expect(DeepEquality.equals(a, b), isTrue);
+      expect(values.equals, length);
+      expect(values.hashes, 0);
+    });
+
+    test('sets in another order take a few calls for each item, not one for each pair of items', () {
+      final a = {for (var i = 0; i < length; i++) _Counted(i, values)};
+      final b = {for (var i = length - 1; i >= 0; i--) _Counted(i, values)};
+      values.reset();
+
+      expect(DeepEquality.equals(a, b), isTrue);
+      expect(values.hashes, inInclusiveRange(2 * length, 4 * length));
+      expect(values.equals, lessThanOrEqualTo(4 * length));
+    });
+
     test('the hash takes one hash code for each key and each value, and compares nothing', () {
       final a = map();
       final items = list();
@@ -963,9 +1200,10 @@ final class _Colliding {
 /// The identity maps among the generated values: no other way tells one from a map with the same entries.
 final _identityMaps = Expando<bool>();
 
-/// A list and a map that are a key of both sides, as a key that is a collection is found by identity.
+/// A list, a map and a set that are a key of both sides, as a key that is a collection is found by identity.
 final _sharedList = <Object?>[1];
 final _sharedMap = <Object?, Object?>{'k': 1};
+final _sharedSet = <Object?>{1};
 
 /// The scalars a generated value is made of: the values around every decision of the equality. Each call makes a
 /// new one. The largest numbers are parsed: on the web they cannot be written, and round there.
@@ -999,12 +1237,17 @@ final _scalars = <Object? Function()>[
   () => _Colliding(2),
   () => _sharedList,
   () => _sharedMap,
+  () => _sharedSet,
   () => <Object?>[1],
+  () => DateTime.utc(2026, 12, 19, 12),
+  () => DateTime.utc(2026, 12, 19, 12).toLocal(),
+  () => DateTime.utc(2026, 12, 19, 13),
 ];
 
 Object? _scalar(Random random) => _scalars[random.nextInt(_scalars.length)]();
 
-/// A random value, nested at most [depth] deep: a scalar, a list or a map, of every kind the equality tells apart.
+/// A random value, nested at most [depth] deep: a scalar, a list, a map or a set, of every kind the equality tells
+/// apart.
 Object? _value(Random random, int depth) {
   final kind = depth == 0 ? 0 : random.nextInt(100);
   if (kind < 35) {
@@ -1026,14 +1269,14 @@ Object? _value(Random random, int depth) {
     ]);
   }
 
-  if (kind < 85) {
+  if (kind < 80) {
     return <Object?, Object?>{
       for (var i = 0; i < length; i++)
         (random.nextInt(4) == 0 ? _scalar(random) : 'k${random.nextInt(5)}'): _value(random, depth - 1),
     };
   }
 
-  if (kind < 94) {
+  if (kind < 88) {
     // Its keys can be equal to each other.
     final map = HashMap<Object?, Object?>.identity();
     for (var i = 0; i < length; i++) {
@@ -1043,15 +1286,21 @@ Object? _value(Random random, int depth) {
     return map;
   }
 
-  final sorted = SplayTreeMap<String, Object?>((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-  for (var i = 0; i < length; i++) {
-    sorted['${random.nextBool() ? 'k' : 'K'}${random.nextInt(3)}'] = _value(random, depth - 1);
+  if (kind < 93) {
+    final sorted = SplayTreeMap<String, Object?>((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    for (var i = 0; i < length; i++) {
+      sorted['${random.nextBool() ? 'k' : 'K'}${random.nextInt(3)}'] = _value(random, depth - 1);
+    }
+
+    return sorted;
   }
 
-  return sorted;
+  // Its items can be equal to each other, as two lists with the same items are two items of a set.
+  final items = [for (var i = 0; i < length; i++) _value(random, depth - 1)];
+  return random.nextBool() ? LinkedHashSet<Object?>.of(items) : HashSet<Object?>.of(items);
 }
 
-/// A copy of [value] in another shape: its maps in another order, its lists of another class, its numbers as an int
+/// A copy of [value] in another shape: its maps and sets in another order, its lists of another class, its numbers as an int
 /// or a double, its NaNs with other bits. A pending [replacement] may put another scalar in the place of one part.
 Object? _copy(Object? value, Random random, _Replacement replacement) {
   if (replacement.pending && random.nextInt(6) == 0) {
@@ -1068,7 +1317,10 @@ Object? _copy(Object? value, Random random, _Replacement replacement) {
     final keepKey = _Replacement(pending: false);
     final entries = [
       for (final MapEntry(:key, value: item) in value.entries)
-        MapEntry(key is List || key is Map ? key : _copy(key, random, keepKey), _copy(item, random, replacement)),
+        MapEntry(
+          key is List || key is Map || key is Set ? key : _copy(key, random, keepKey),
+          _copy(item, random, replacement),
+        ),
     ]..shuffle(random);
     final isIdentityMap = _identityMaps[value] ?? false;
     final copy = isIdentityMap ? HashMap<Object?, Object?>.identity() : <Object?, Object?>{};
@@ -1083,8 +1335,14 @@ Object? _copy(Object? value, Random random, _Replacement replacement) {
     return copy;
   }
 
+  if (value is Set<Object?>) {
+    final items = [for (final item in value) _copy(item, random, replacement)]..shuffle(random);
+    return random.nextBool() ? LinkedHashSet<Object?>.of(items) : HashSet<Object?>.of(items);
+  }
+
   return switch (value) {
     _Model(:final id) => _Model(id),
+    DateTime() => random.nextBool() ? value.toUtc() : value.toLocal(),
     1 => random.nextBool() ? 1 : 1.0,
     double(isNaN: true) => random.nextBool() ? double.nan : _nanWithPayload(),
     0 => const [0, 0.0, -0.0][random.nextInt(3)],
@@ -1092,8 +1350,8 @@ Object? _copy(Object? value, Random random, _Replacement replacement) {
   };
 }
 
-/// What [DeepEquality.equals] has to answer, written to be read rather than to be fast: the entries of two maps are
-/// paired by trying each against each, and numbers compare as integers of any size.
+/// What [DeepEquality.equals] has to answer, written to be read rather than to be fast: the entries of two maps and
+/// the items of two sets are paired by trying each against each, and numbers compare as integers of any size.
 bool _reference(Object? a, Object? b) {
   if (a is List<Object?>) {
     if (b is! List<Object?> || a.length != b.length) {
@@ -1128,6 +1386,23 @@ bool _reference(Object? a, Object? b) {
     return true;
   }
 
+  if (a is Set<Object?>) {
+    if (b is! Set<Object?> || a.length != b.length) {
+      return false;
+    }
+
+    final unpaired = b.toList();
+    for (final item in a) {
+      final match = unpaired.indexWhere((other) => _reference(item, other));
+      if (match < 0) {
+        return false;
+      }
+      unpaired.removeAt(match);
+    }
+
+    return true;
+  }
+
   return _referenceScalar(a, b);
 }
 
@@ -1136,8 +1411,12 @@ bool _referenceScalar(Object? a, Object? b) {
     return _referenceNumber(a, b);
   }
 
-  if (a is List || a is Map || b is List || b is Map) {
+  if (a is List || a is Map || a is Set || b is List || b is Map || b is Set) {
     return identical(a, b);
+  }
+
+  if (a is DateTime && b is DateTime) {
+    return a.isAtSameMomentAs(b);
   }
 
   return a == b;

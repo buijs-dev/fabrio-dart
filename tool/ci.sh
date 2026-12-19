@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 # The frozen output that the reference test compares with is left as it is.
-find . -name '*.dart' -not -path '*/.dart_tool/*' -not -path '*/test/reference/expected/*' -print0 |
+find . -name '*.dart' -not -path '*/.dart_tool/*' -not -path './.rialto-spec/*' -not -path '*/test/reference/expected/*' -print0 |
   xargs -0 dart format --output=none --set-exit-if-changed
 dart analyze --fatal-infos
 # The vectors of the dates and times are those of rialto-spec (K2.13, K2.14): fabrio_core tests a copy, which may not
@@ -15,7 +15,8 @@ spec="${RIALTO_SPEC:-../../rialto/rialto-spec}"
 [ -d .rialto-spec ] && spec=.rialto-spec
 if [ -f "$spec/$vectors" ]; then
   echo "== vectors of $spec"
-  if ! diff -q "$spec/$vectors" packages/fabrio_core/test/temporal/vectors/date-time-values.json >/dev/null; then
+  # A checkout on Windows may give the copy of rialto-spec CRLF line endings: only the content counts.
+  if ! diff -q --strip-trailing-cr "$spec/$vectors" packages/fabrio_core/test/temporal/vectors/date-time-values.json >/dev/null; then
     echo "packages/fabrio_core/test/temporal/vectors/date-time-values.json differs from $vectors of rialto-spec: copy it over." >&2
     exit 1
   fi

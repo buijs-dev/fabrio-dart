@@ -1,4 +1,6 @@
 # Fabrio Core
+[![](https://img.shields.io/badge/Buijs-Software-blue)](https://buijs.dev/)
+[![GitHub](https://img.shields.io/github/license/buijs-dev/fabrio-dart?color=black)](https://github.com/buijs-dev/fabrio-dart/blob/main/LICENSE)
 
 The runtime of the code that [fabrio_generator](../fabrio_generator/README.md) generates for a client. Pure Dart:
 it runs in Dart, Flutter and on the web. Generated code uses it; an app uses its types in the fields of the models.
@@ -15,7 +17,8 @@ it runs in Dart, Flutter and on the web. Generated code uses it; an app uses its
 | `IsoDuration` | a `duration`: days, hours, minutes and seconds (K2.5), to the nanosecond, up to some 292 years |
 | `Uuid`, `Email` | a `uuid` and an `email` in a type of their own |
 | | Each date and time type writes one form and reads the forms that standard libraries write for the same value, and rejects a value that not every platform holds (K2.13, K2.14); `test/temporal/vectors/date-time-values.json` holds the vectors of rialto-spec |
-| `DeepEquality` | the equality and hash of lists and maps, for `==` of the models |
+| `FrozenList`, `FrozenMap`, `FrozenBytes`, `FrozenJson` | collections that cannot change, the fields of the models: extension types, so the collection itself at no cost; `of` copies, `constant` keeps a `const` one |
+| `DeepEquality` | the equality and hash of lists, sets and maps, for `==` of the models; a `DateTime` by its moment; also values deeper than the call stack and collections that contain themselves |
 | `UiFieldValidation`, `UiFieldError` | the rules of a field from the contract, for forms; also for a `Decimal` and form text; the server checks them again (C4.2) |
 
 On the web a Dart `int` is a JavaScript number: `Json.int64Value` rejects a value beyond ±2^53 there, from a number

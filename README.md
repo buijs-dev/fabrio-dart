@@ -1,4 +1,9 @@
 # Fabrio Dart
+[![](https://img.shields.io/badge/Buijs-Software-blue)](https://buijs.dev/)
+[![GitHub](https://img.shields.io/github/license/buijs-dev/fabrio-dart?color=black)](https://github.com/buijs-dev/fabrio-dart/blob/main/LICENSE)
+[![codecov](https://codecov.io/gh/buijs-dev/fabrio-dart/branch/develop/graph/badge.svg)](https://codecov.io/gh/buijs-dev/fabrio-dart)
+[![CodeScene Average Code Health](https://codescene.io/projects/89499/status-badges/average-code-health)](https://codescene.io/projects/89499)
+[![CodeScene System Mastery](https://codescene.io/projects/89499/status-badges/system-mastery)](https://codescene.io/projects/89499)
 
 The Dart and Flutter side of Fabrio, the reference implementation of the
 [Rialto specification](https://github.com/buijs-dev/rialto-spec): a client generator for Rialto contracts, the
@@ -49,6 +54,8 @@ To build against a local checkout of rialto-dart instead, add a `pubspec_overrid
 dependency_overrides:
   rialto_generator: {path: ../../rialto/rialto-dart/packages/rialto_generator}
 ```
+
+Use the Dart SDK that [mise.toml](mise.toml) pins (`mise install`); CI installs the same version.
 
 ```sh
 dart pub get

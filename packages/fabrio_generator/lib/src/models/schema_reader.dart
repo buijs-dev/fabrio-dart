@@ -82,6 +82,9 @@ final class SchemaReader {
   /// The schemas whose `pattern` is checked, by pointer: an alias is read again for each property that refers to it.
   final Set<String> _patternsChecked = {};
 
+  /// The keys of the schemas that no Dart name can be made of, each reported once.
+  final Set<String> _unnamed = {};
+
   SchemaReader({
     required this.source,
     required this.root,
@@ -124,13 +127,22 @@ final class SchemaReader {
 
   void _component(String key) {
     final node = _map(_map(_map(root[OpenApiKey.components])[OpenApiKey.schemas])[key]);
-    _named(
-      node,
-      '${OpenApiValue.schemaPointer}${_escape(key)}',
-      key: key,
-      base: DartNaming.pascal(key),
-      component: true,
-    );
+    final pointer = '${OpenApiValue.schemaPointer}${_escape(key)}';
+    final base = DartNaming.typeName(key);
+    if (base.isEmpty) {
+      // Reported once, also when it is referred to again.
+      if (_unnamed.add(key)) {
+        problems.error(
+          message: 'the schema key "$key" has no letter or digit to name a model after',
+          source: source,
+          pointer: pointer,
+        );
+      }
+
+      return;
+    }
+
+    _named(node, pointer, key: key, base: base, component: true);
   }
 
   /// Reads [node] as the model [key], named [base] and the suffix, unless it is read already. Only a component schema
@@ -250,8 +262,8 @@ final class SchemaReader {
           required: required.contains(wire),
           // OpenAPI 3.0 writes `nullable: true` next to a `$ref` too.
           nullable: typed.nullable || value.node[OpenApiKey.nullable] == true,
-          readOnly: value.node[OpenApiKey.readOnly] == true,
-          writeOnly: value.node[OpenApiKey.writeOnly] == true,
+          readOnly: typed.readOnly,
+          writeOnly: typed.writeOnly,
           constraints: typed.constraints,
           description: (component ? typing.propertyDescription(key, wire) : null) ?? typed.description,
         ),
@@ -388,9 +400,28 @@ final class SchemaReader {
       return SchemaUnionIR(key: key, dartName: dartName, pointer: pointer, discriminator: '', variants: variants);
     }
 
-    final wires = {
-      for (final MapEntry(:key, :value) in _map(discriminator[OpenApiKey.mapping]).entries) '$value': key,
-    };
+    if (alternatives.isEmpty) {
+      problems.error(message: 'a union needs at least one variant', source: source, pointer: pointer);
+    }
+
+    final mappingPointer = '$pointer/${OpenApiKey.discriminator}/${OpenApiKey.mapping}';
+    final wires = <String, String>{};
+    for (final MapEntry(:key, :value) in _map(discriminator[OpenApiKey.mapping]).entries) {
+      // A variant decodes from one discriminator value: a second would fail every value it is sent with.
+      if (wires['$value'] case final first?) {
+        problems.error(
+          message: 'the discriminator values "$first" and "$key" both map to $value; a variant has one value',
+          source: source,
+          pointer: mappingPointer,
+        );
+        continue;
+      }
+
+      wires['$value'] = key;
+    }
+
+    // The discriminator value of each variant so far, so that two never share one.
+    final seen = <String, String>{};
     for (final (index, option) in alternatives.indexed) {
       final at = '$pointer/$keyword/$index';
       final ref = _map(option)[OpenApiKey.ref];
@@ -430,6 +461,17 @@ final class SchemaReader {
       }
 
       _component(variantKey);
+      final wire = wires[ref] ?? wires[variantKey] ?? variantKey;
+      if (seen[wire] case final other?) {
+        problems.error(
+          message: 'the variants "$other" and "$variantKey" both have the discriminator value "$wire"',
+          source: source,
+          pointer: at,
+        );
+        continue;
+      }
+
+      seen[wire] = variantKey;
       final caseName = '$base${DartNaming.pascal(variantKey)}$suffix';
       if (_taken(caseName, 'case "$variantKey" of "$key"', at)) {
         continue;
@@ -437,7 +479,7 @@ final class SchemaReader {
 
       variants.add(
         SchemaUnionVariantIR(
-          wire: wires[ref] ?? wires[variantKey] ?? variantKey,
+          wire: wire,
           schema: variantKey,
           dartName: caseName,
         ),
@@ -511,7 +553,12 @@ final class SchemaReader {
         return const _Typed(TypeScalarIR(TypeScalarKind.json));
       }
 
-      return _Typed(_inline(schema, nameHint), description: description);
+      return _Typed(
+        _inline(schema, nameHint),
+        description: description,
+        readOnly: _readOnly(node),
+        writeOnly: _writeOnly(node),
+      );
     }
 
     if (_alternatives(node) != null) {
@@ -526,7 +573,13 @@ final class SchemaReader {
     };
     final nullable = node[OpenApiKey.nullable] == true || types.contains(OpenApiValue.nullType);
     final named = types.where((type) => type != OpenApiValue.nullType).toList();
-    final typed = _Typed.of(nullable: nullable, constraints: _constraints(schema), description: description);
+    final typed = _Typed.of(
+      nullable: nullable,
+      constraints: _constraints(schema),
+      description: description,
+      readOnly: _readOnly(node),
+      writeOnly: _writeOnly(node),
+    );
     if (named.length > 1) {
       problems.error(
         message: 'a schema with several types $types is not supported',
@@ -555,7 +608,12 @@ final class SchemaReader {
     final key = _componentKey(target.pointer);
     if (key != null && _isNamed(target.node)) {
       _component(key);
-      return _Typed(TypeRefIR(key), description: description ?? _string(target.node, OpenApiKey.description));
+      return _Typed(
+        TypeRefIR(key),
+        description: description ?? _string(target.node, OpenApiKey.description),
+        readOnly: _readOnly(schema.node),
+        writeOnly: _writeOnly(schema.node),
+      );
     }
 
     if (_resolving.indexOf(target.pointer) case final start when start >= 0) {
@@ -575,7 +633,7 @@ final class SchemaReader {
     _resolving.add(target.pointer);
     final _Typed inner;
     try {
-      inner = _type(target, key == null ? nameHint : DartNaming.pascal(key), contractType: contractType);
+      inner = _type(target, key == null ? nameHint : DartNaming.typeName(key), contractType: contractType);
     } finally {
       _resolving.removeLast();
     }
@@ -585,6 +643,8 @@ final class SchemaReader {
       nullable: inner.nullable,
       constraints: inner.constraints.mergedWith(_constraints(schema)),
       description: description ?? inner.description,
+      readOnly: inner.readOnly || _readOnly(schema.node),
+      writeOnly: inner.writeOnly || _writeOnly(schema.node),
     );
   }
 
@@ -615,6 +675,8 @@ final class SchemaReader {
       nullable: true,
       constraints: inner.constraints.mergedWith(_constraints(schema)),
       description: _string(schema.node, OpenApiKey.description) ?? inner.description,
+      readOnly: inner.readOnly || _readOnly(schema.node),
+      writeOnly: inner.writeOnly || _writeOnly(schema.node),
     );
   }
 
@@ -639,6 +701,8 @@ final class SchemaReader {
         nullable: outer.nullable || inner.nullable,
         constraints: inner.constraints.mergedWith(outer.constraints),
         description: outer.description ?? inner.description,
+        readOnly: outer.readOnly || inner.readOnly,
+        writeOnly: outer.writeOnly || inner.writeOnly,
       );
     }
 
@@ -690,7 +754,9 @@ final class SchemaReader {
 
     if (type == null || type == OpenApiValue.object) {
       return switch ((type, node[OpenApiKey.additionalProperties])) {
-        (_, final Map<String, Object?> additional) => typed(TypeMapIR(_mapValue(schema, additional, nameHint))),
+        (_, final Map<String, Object?> additional) => typed(
+          TypeMapIR(_mapValue(schema, additional, nameHint, contractType: _value(contractType))),
+        ),
         (null, null) => typed(const TypeScalarIR(TypeScalarKind.json)),
         _ => typed(const TypeMapIR(null)),
       };
@@ -701,9 +767,14 @@ final class SchemaReader {
 
   /// The type of the values of the map [schema], whose `additionalProperties` is [additional]. A value is never null:
   /// a map of the contract has no nullable values, as a list has no nullable elements.
-  TypeIR _mapValue(_Node schema, Map<String, Object?> additional, String nameHint) {
+  TypeIR _mapValue(
+    _Node schema,
+    Map<String, Object?> additional,
+    String nameHint, {
+    TypeExpression? contractType,
+  }) {
     final pointer = '${schema.pointer}/${OpenApiKey.additionalProperties}';
-    final value = _type((node: additional, pointer: pointer), '${nameHint}Value');
+    final value = _type((node: additional, pointer: pointer), '${nameHint}Value', contractType: contractType);
     if (value.nullable) {
       problems.error(message: 'nullable map values are not supported', source: source, pointer: pointer);
     }
@@ -754,6 +825,8 @@ final class SchemaReader {
       nullable: scalar.nullable,
       constraints: scalar.constraints.mergedWith(PropertyConstraintIR(precision: precision, scale: scale)),
       description: scalar.description,
+      readOnly: scalar.readOnly,
+      writeOnly: scalar.writeOnly,
     );
   }
 
@@ -784,6 +857,12 @@ final class SchemaReader {
   /// The element of `list<T>` or `set<T>`, which makes the items of an array more precise.
   static TypeExpression? _element(TypeExpression? contractType) => switch (contractType) {
     TypeExpressionList(:final element) || TypeExpressionSet(:final element) => element,
+    _ => null,
+  };
+
+  /// The value of `map<K, V>`, which makes the values of `additionalProperties` more precise.
+  static TypeExpression? _value(TypeExpression? contractType) => switch (contractType) {
+    TypeExpressionMap(:final value) => value,
     _ => null,
   };
 
@@ -879,24 +958,33 @@ final class SchemaReader {
     _ => null,
   };
 
+  static bool _readOnly(Map<String, Object?> node) => node[OpenApiKey.readOnly] == true;
+
+  static bool _writeOnly(Map<String, Object?> node) => node[OpenApiKey.writeOnly] == true;
+
   static int? _int(Map<String, Object?> node, String key) => switch (node[key]) {
     final int value => value,
     _ => null,
   };
 }
 
-/// The type of a schema, with whether it may be null, its constraints and its description.
+/// The type of a schema, with whether it may be null, its constraints, its description, and whether it is only in
+/// responses or only in requests. Each is the same through an alias, an `allOf` of one part, and "a schema or null".
 final class _Typed {
   final TypeIR type;
   final bool nullable;
   final PropertyConstraintIR constraints;
   final String? description;
+  final bool readOnly;
+  final bool writeOnly;
 
   const _Typed(
     this.type, {
     this.nullable = false,
     this.constraints = PropertyConstraintIR.none,
     this.description,
+    this.readOnly = false,
+    this.writeOnly = false,
   });
 
   /// A function that gives a type the other parts.
@@ -904,6 +992,15 @@ final class _Typed {
     required bool nullable,
     required PropertyConstraintIR constraints,
     required String? description,
+    required bool readOnly,
+    required bool writeOnly,
   }) =>
-      (type) => _Typed(type, nullable: nullable, constraints: constraints, description: description);
+      (type) => _Typed(
+        type,
+        nullable: nullable,
+        constraints: constraints,
+        description: description,
+        readOnly: readOnly,
+        writeOnly: writeOnly,
+      );
 }
