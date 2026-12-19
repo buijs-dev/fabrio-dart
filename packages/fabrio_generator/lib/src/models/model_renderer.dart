@@ -10,6 +10,7 @@
 // specific language governing permissions and limitations under the License.
 
 import '../contract/client_ir.dart';
+import '../contract/contract_terms.dart';
 import '../emit/dart_naming.dart';
 import '../emit/generated_file.dart';
 import 'model_types.dart';
@@ -29,6 +30,12 @@ abstract final class ModelRenderer {
     'uri': 'uri',
     'password': 'password',
   };
+
+  /// The parameter of `decode`.
+  static const _decodeParameter = 'json';
+
+  /// What `toString` shows instead of a secret.
+  static const _hidden = '***';
 
   static String _header(String source) => '$generatedHeader\n// Source: $source\n';
 
@@ -75,9 +82,11 @@ abstract final class ModelRenderer {
       ..writeln('  final String wire;')
       ..writeln()
       ..writeln('  /// A value that is not a member fails: the enum is closed (K2.7).')
-      ..writeln('  static $name decode(Object? json) => switch (json) {');
+      ..writeln('  static $name decode(Object? $_decodeParameter) => switch ($_decodeParameter) {');
     for (final value in schema.values) {
-      b.writeln('    ${DartNaming.stringLiteral(value.wire)} => ${value.dartName},');
+      // `json` is also the parameter: only the enum names the value then.
+      final member = value.dartName == _decodeParameter ? '$name.${value.dartName}' : value.dartName;
+      b.writeln('    ${DartNaming.stringLiteral(value.wire)} => $member,');
     }
 
     b
@@ -239,7 +248,8 @@ abstract final class ModelRenderer {
     _decode(b, schema, types);
     _equality(b, schema, types);
     final fields = [
-      for (final property in properties) '${_inLiteral(property.wireName)}: ${_interpolate(property.dartName)}',
+      for (final property in properties)
+        '${_inLiteral(property.wireName)}: ${_isSecret(property) ? _hidden : _interpolate(property.dartName)}',
     ];
     b
       ..writeln()
@@ -264,12 +274,20 @@ abstract final class ModelRenderer {
   static String _encodeProperty(PropertyIR property, ModelTypes types) {
     final key = DartNaming.stringLiteral(property.wireName);
     final field = 'v.${property.dartName}';
-    final encoded = types.encode(property.type, 'x');
+    final name = property.dartName;
+    final encoded = types.encode(property.type, 'x', name);
     final plain = encoded == 'x';
     final mandatory = property.required && !property.nullable;
     final optional = plain ? '$key: ?$field' : 'if ($field case final x?) $key: $encoded';
     if (mandatory && !property.writeOnly) {
-      return '$key: ${types.encode(property.type, field)}';
+      return '$key: ${types.encode(property.type, field, name)}';
+    }
+
+    // A write-only property is nullable in the model, which a response fills too; a request that leaves out one that
+    // is required and not nullable fails here, rather than reaching the server without it.
+    if (mandatory) {
+      final missing = 'throw ArgumentError.notNull(${DartNaming.stringLiteral(property.dartName)})';
+      return '$key: switch ($field) { final x? => $encoded, null => $missing }';
     }
 
     // A write-only property that is not nullable is sent when the request has it.
@@ -327,11 +345,13 @@ abstract final class ModelRenderer {
       ..writeln('  @override')
       ..write('  bool operator ==(Object other) => identical(this, other) || other is $name');
     for (final property in compared) {
-      final field = property.dartName;
+      final name = property.dartName;
+      // A field `other` is hidden by the parameter: only `this` reaches it then.
+      final field = name == 'other' ? 'this.$name' : name;
       b.write(
         types.usesDeepEquality(property.type)
-            ? ' && DeepEquality.equals($field, other.$field)'
-            : ' && $field == other.$field',
+            ? ' && DeepEquality.equals($field, other.$name)'
+            : ' && $field == other.$name',
       );
     }
 
@@ -349,6 +369,10 @@ abstract final class ModelRenderer {
       _ => '  int get hashCode => Object.hashAll([$name, ${parts.join(', ')}]);',
     });
   }
+
+  /// Whether [property] holds what no log should show: a password, or what only a request sends, such as a token.
+  static bool _isSecret(PropertyIR property) =>
+      property.writeOnly || property.constraints.format == OpenApiValue.password;
 
   /// [text] as it reads inside a single-quoted string literal: a quote, a backslash or a dollar sign is escaped, and so
   /// is a line break, which would end the line of the literal.

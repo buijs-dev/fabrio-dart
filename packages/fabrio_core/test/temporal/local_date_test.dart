@@ -18,11 +18,13 @@ void main() {
       expect(LocalDate.parse('2026-01-09'), LocalDate(2026, 1, 9));
       expect('${LocalDate(812, 3, 4)}', '0812-03-04');
       expect(() => LocalDate(2026, 2, 30), throwsArgumentError);
-      // Only a year that YYYY-MM-DD can write: each comes back from its text.
-      for (final date in [LocalDate(0, 1, 1), LocalDate(9999, 12, 31)]) {
+      // Only a year within 0001..9999 (K2.14): each comes back from its text.
+      for (final date in [LocalDate(1, 1, 1), LocalDate(9999, 12, 31)]) {
         expect(LocalDate.parse('$date'), date);
       }
+      expect(() => LocalDate(0, 1, 1), throwsArgumentError);
       expect(() => LocalDate(-1, 1, 1), throwsArgumentError);
+      expect(LocalDate.tryParse('0000-01-01'), isNull);
       expect(() => LocalDate(10000, 1, 1), throwsArgumentError);
       expect(LocalDate.tryParse('2026-1-9'), isNull);
       expect(() => LocalDate.parse('2026-02-30'), throwsFormatException);
@@ -30,7 +32,7 @@ void main() {
 
     test('validates leap years and month lengths', () {
       for (final text in [
-        '0000-02-29',
+        '0004-02-29',
         '2000-02-29',
         '2024-02-29',
         '2026-01-31',

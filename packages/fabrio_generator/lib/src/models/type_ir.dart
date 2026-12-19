@@ -29,7 +29,9 @@ enum TypeScalarKind {
   boolean,
   uuid,
   date,
-  time,
+
+  /// `format: time-local`, or the contract type `localTime`: a time of day without an offset (K2.4).
+  localTime,
 
   /// `format: date-time`, or the contract type `instant`: a point in time, written in UTC (K2.3).
   dateTime,
@@ -58,19 +60,40 @@ final class TypeScalarIR extends TypeIR {
   /// An `int64` or `decimal` that OpenAPI sends as a string (`type: string`), not as a number.
   final bool string;
 
+  /// The digits of a `decimal(p,s)` of the contract, which its codec holds it to as to its type (K2.2); null for any
+  /// other scalar.
+  final int? precision;
+  final int? scale;
+
+  /// A string with `format: password`: a value that fails is not shown.
+  final bool secret;
+
   const TypeScalarIR(
     this.kind, {
     this.string = false,
+    this.precision,
+    this.scale,
+    this.secret = false,
   });
 
   @override
-  bool operator ==(Object other) => other is TypeScalarIR && other.kind == kind && other.string == string;
+  bool operator ==(Object other) =>
+      other is TypeScalarIR &&
+      other.kind == kind &&
+      other.string == string &&
+      other.precision == precision &&
+      other.scale == scale &&
+      other.secret == secret;
 
   @override
-  int get hashCode => Object.hash(kind, string);
+  int get hashCode => Object.hash(kind, string, precision, scale, secret);
 
   @override
-  String toString() => string ? '${kind.name} as string' : kind.name;
+  String toString() => [
+    if (precision != null && scale != null) '${kind.name}($precision,$scale)' else kind.name,
+    if (string) 'as string',
+    if (secret) 'secret',
+  ].join(' ');
 }
 
 /// A model, enum or union, by its key in [ApiIR.schemas].

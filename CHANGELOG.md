@@ -12,7 +12,8 @@ Towards 1.0.0, built in slices. This section holds slice 0, the foundation, and 
 ### Added
 
 - `fabrio_core`, the runtime of the generated code: `Json`, which decodes a value with the path of what fails, also
-  on the web (an int64 beyond 2^53 fails there instead of losing digits); `Decimal`, `LocalDate`, `Uuid` and
+  on the web (an int64 beyond 2^53 fails there instead of losing digits, and on the VM a number that `jsonDecode`
+  rounded to a double beyond 2^53 fails too; an `int32` beyond 32 bits fails, `Json.int32Value`); `Decimal`, `LocalDate`, `Uuid` and
   `Email`; `DeepEquality` for lists, sets and maps, whatever their order, also nested deeper than the call stack or
   containing themselves, with a `DateTime` equal to one of the same moment; `FrozenList`, `FrozenMap`, `FrozenBytes`
   and `FrozenJson`, extension types for collections that cannot change, at no cost while the app runs, which the
@@ -23,33 +24,45 @@ Towards 1.0.0, built in slices. This section holds slice 0, the foundation, and 
   `JsonDecodeException` with the path: also for a `decimal` with an exponent beyond ±1000. A decoded list, map, free
   object, `json` value or base64 bytes is unmodifiable, also within, and a copy: changing the document never changes a model. An `int64` or a `decimal` sent
   as a string is as a server writes it, without `+` or whitespace (a `decimal` may have an exponent, as `BigDecimal`
-  writes it), and a `LocalDate` has a year within 0..9999, so that it always reads back from its text.
+  writes it), and a `LocalDate` has a year within 0001..9999, so that it always reads back from its text (K2.14).
 - `fabrio_core`: a type of its own for each date and time of the contract, to the nanosecond, which a `DateTime` or
-  a `Duration` cannot hold: `LocalTime` (`time`), `LocalDateTime` (`localDateTime`), `Instant` (`instant`),
-  `OffsetDateTime` (`offsetDateTime`, which keeps its offset, also one with seconds), `ZonedDateTime`
+  a `Duration` cannot hold: `LocalTime` (`localTime`), `LocalDateTime` (`localDateTime`), `Instant` (`instant`),
+  `OffsetDateTime` (`offsetDateTime`, which keeps its offset), `ZonedDateTime`
   (`zonedDateTime`, which keeps its offset and its zone, K2.3), `IsoDuration` (`duration`) and `Period` (`period`),
-  with the decoders `Json.timeValue`, `localDateTimeValue`, `instantValue`, `offsetDateTimeValue`,
+  with the decoders `Json.localTimeValue`, `localDateTimeValue`, `instantValue`, `offsetDateTimeValue`,
   `zonedDateTimeValue`, `durationValue` and `periodValue`. Each writes one form and reads leniently, as the contract
-  format has it (K2.13): seconds left out when zero, a fraction with trailing zeros, an offset with seconds, an
+  format has it (K2.13): seconds left out when zero, a fraction with trailing zeros, an
   `instant` with any offset, a `zonedDateTime` without a zone, with `UTC+01:00`, a critical flag or the suffix tags of
   RFC 9557, a sign per part of a duration or period, and weeks in a period. It rejects other text and a value that
   not every platform holds (K2.4, K2.5, K2.14): a local time with an offset, a point in time without one, a date or
-  time that does not exist, a year beyond 9999, a fraction beyond nanoseconds, an offset beyond ±18:00, another
-  calendar, a period of two signs, a duration beyond some 292 years, also for the ints at the ends of 64 bits. `test/temporal/date_time_vectors_test.dart` runs the
-  vectors of rialto-spec. They read and write the text code unit by code unit, without regular expressions, and
-  an offset or zoned date-time compares by the moment first, as `minimumOf` and `maximumOf` need (D3.7).
+  time that does not exist, a year outside 0001..9999, also in UTC, a fraction beyond nanoseconds, an offset with
+  seconds or beyond ±14:00, another calendar, a period of two signs, a duration beyond some 292 years, also for the
+  ints at the ends of 64 bits. `test/temporal/date_time_vectors_test.dart` runs the vectors of rialto-spec, from a
+  Dart file that `tool/generate_vectors.dart` writes (`--check` in CI), `temporal_matrix_test.dart` every combination
+  of the parts of a form, and `temporal_exhaustive_test.dart` every date, every second of a day and every offset. They read and write the text code unit by code unit, without regular expressions, and an offset or zoned date-time compares by the moment first, as `minimumOf` and `maximumOf` need (D3.7).
   `benchmark/temporal_benchmark.dart` keeps them fast, against `DateTime` of the SDK. `LocalDate` shares their
   reading and writing.
 - `fabrio_generator` generates the models of each OpenAPI source, for the schemas that a mapping names and the
   schemas they refer to (slice 1):
   - objects, closed and extensible enums (K2.7), and unions with a discriminator (K2.8); `readOnly` and
-    `writeOnly`, also through an alias, an `allOf` of one part and a schema or null; nullable and required properties, lists, sets and maps;
+    `writeOnly`, also through an alias, an `allOf` of one part, a schema or null and a reference to a model, which
+    also gives its nullability; a part of an `allOf` that declares an inherited property again adds a description
+    or stricter bounds to it, and fails when it changes its type or gives another pattern; nullable and required properties, lists, sets and maps;
   - names that never clash with what the generated code declares itself, such as `isKnown` of an extensible enum,
-    and wire names written out as they are, also with a line break;
+    `identical` (`identical$`), a field `other` in `==` and an enum value `json` in `decode`, and wire names written
+    out as they are, also with a line break;
+  - `toString` of a model shows `***` for a `writeOnly` property and one with `format: password`, so that no log
+    holds a password or a token, and `decode` reads a password with `Json.secretValue`, also in a list or a map,
+    whose `JsonDecodeException` leaves out a value that is no string; `encode` fails with `ArgumentError` for a required `writeOnly` property that is not
+    nullable and that the request leaves out;
   - the contract types of `mappings` type each property more exactly than OpenAPI: `decimal(p,s)`, `int64`,
     `offsetDateTime`, a description, the elements of `list<T>` and `set<T>` and the values of `map<K, V>`; each date and time is a type of `fabrio_core`, not text, a `DateTime` or a
     `Duration`; a property renamed in the mapping is found under its wire name; a schema that
-    several entries map has the contract type of the first;
+    several entries map has the contract type of the first; a property that a converter or authored code maps keeps
+    the type of OpenAPI, which is what its wire holds;
+  - without a mapping a `string` with `format: time-local` is a `LocalTime`, and one with `format: date-time-local` a
+    `LocalDateTime`: the formats of the OpenAPI registry without an offset (M3.13); `format: time`, which has an offset,
+    is a `String`, and an error with a `localTime` or a `localDateTime`, with the hint of the local format;
   - `==` and `hashCode` of a model: a `double` field, a collection and free JSON through `DeepEquality`, so that a
     model with NaN equals its copy (D5); the fields that are one value compared before the collections;
   - the collections, bytes and free JSON of a model are `FrozenList`, `FrozenMap`, `FrozenBytes` and `FrozenJson`,
@@ -59,6 +72,11 @@ Towards 1.0.0, built in slices. This section holds slice 0, the foundation, and 
   - a required `json` property has to be there, though it may be null, as null is a JSON value;
   - a description or a bound next to a reference wins over that of the schema it refers to, also in an `allOf` of one
     part and in a schema or null;
+  - a `decimal(p,s)` is held to its digits as part of its type, also as an element of a list or a value of a map:
+    `decode` fails beyond them (`Json.decimalOf`), and so does `encode`, with an `ArgumentError` that names the field
+    (`Json.checkDecimal`); `encode` fails as well for an `int32` beyond 32 bits (`Json.checkInt32`) and for a
+    `float64` that is NaN or infinite (`Json.checkNumber`), which JSON does not have, instead of `jsonEncode` later
+    without the field (K2.2);
   - the constraints of each property as `<Model>Validation`, for forms, with `precision` and `scale` of a
     `decimal(p,s)`; the server checks them again (C4.2);
   - errors for what the generator cannot generate: binary content (K2.11), a union without discriminator or as an

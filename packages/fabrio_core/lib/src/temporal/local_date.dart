@@ -12,6 +12,7 @@
 import 'package:meta/meta.dart';
 
 import 'temporal.dart';
+import 'temporal_writer.dart';
 
 /// A calendar date without time or zone, the Dart type of the contract scalar `date`.
 @immutable
@@ -29,15 +30,15 @@ final class LocalDate implements Comparable<LocalDate> {
     this.day,
   );
 
-  /// Throws an [ArgumentError] for a date that does not exist, such as 2026-02-30, and for a year beyond 0..9999,
-  /// which `YYYY-MM-DD` cannot write.
+  /// Throws an [ArgumentError] for a date that does not exist, such as 2026-02-30, and for a year beyond 0001..9999
+  /// (K2.14).
   factory LocalDate(
     int year,
     int month,
     int day,
   ) {
     if (!Temporal.isValidYear(year)) {
-      throw ArgumentError('Invalid date: the year $year is not within 0..9999');
+      throw ArgumentError('Invalid date: the year $year is not within 0001..9999');
     }
 
     if (!Temporal.isValidMonthDay(year, month, day)) {
@@ -81,11 +82,11 @@ final class LocalDate implements Comparable<LocalDate> {
   bool operator ==(Object other) =>
       other is LocalDate && other.year == year && other.month == month && other.day == day;
 
-  // Packs year (0..9999, 14 bits), month (1..12, 4 bits), and day (1..31, 5 bits) into a collision-free 23-bit int.
+  // Packs year (1..9999, 14 bits), month (1..12, 4 bits), and day (1..31, 5 bits) into a collision-free 23-bit int.
   @override
   int get hashCode => Temporal.packDate(year, month, day);
 
   /// `YYYY-MM-DD`, as it is sent.
   @override
-  String toString() => Temporal.formatDate(Temporal.packDate(year, month, day));
+  String toString() => TemporalWriter.formatDate(Temporal.packDate(year, month, day));
 }

@@ -15,12 +15,13 @@ types:
       weight: {type: 'decimal(8,3)', description: The weight in kilograms.}
       big: {type: int64}
       memo: {type: string, nullable: true}
-      opensAt: {type: time}
+      opensAt: {type: localTime}
       startsAt: {type: offsetDateTime}
       meetsAt: {type: zonedDateTime}
       localAt: {type: localDateTime}
       term: {type: period}
       status: {type: Status}
+      weights: {type: 'list<decimal(5,2)>'}
   Status: {kind: enum, description: The state of a parcel., members: [new, done, isKnown], extensible: true}
 mappings:
   - source: api#/components/schemas/Parcel

@@ -11,7 +11,8 @@
 
 /// Turns the names of a contract and its OpenAPI documents into Dart identifiers.
 abstract final class DartNaming {
-  /// The reserved words of Dart, never an identifier, and the members that every generated model already has.
+  /// The reserved words of Dart, never an identifier, the members that every generated model already has, and
+  /// `identical`, which its `==` calls: a field of that name would hide it.
   static const _reserved = {
     'assert',
     'await',
@@ -54,6 +55,7 @@ abstract final class DartNaming {
     'noSuchMethod',
     'encode',
     'decode',
+    'identical',
   };
 
   /// The members that every generated enum already has.

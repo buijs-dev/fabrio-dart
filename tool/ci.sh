@@ -26,6 +26,8 @@ elif [ -n "${CI:-}" ]; then
 else
   echo "== vectors: skipped, no rialto-spec in $spec (set RIALTO_SPEC)"
 fi
+# The test runs the vectors in the browser too, from Dart that tool/generate_vectors.dart writes from the copy.
+dart run tool/generate_vectors.dart --check
 for package in packages/*/; do
   [ -d "$package/test" ] || continue
   echo "== $package"

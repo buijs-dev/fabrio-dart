@@ -9,6 +9,8 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
+import 'dart:convert';
+
 import 'package:fabrio_core/fabrio_core.dart';
 import 'package:test/test.dart';
 
@@ -100,6 +102,67 @@ void main() {
       expect(() => Json.integerValue(null), failsAt(r'$', 'integer'));
     });
 
+    test('a secret that is no string fails without its value, also where it is', () {
+      expect(Json.secretValue('p4ss'), 'p4ss');
+      for (final json in [
+        4821,
+        {'pin': 4821},
+        null,
+      ]) {
+        try {
+          Json.listValue([json], Json.secretValue);
+          fail('a secret that is no string fails');
+        } on JsonDecodeException catch (e) {
+          expect((e.path, e.expected, e.actual), ('[0]', 'string', null));
+          expect('$e', 'JsonDecodeException at [0]: expected string, got a value that is not shown');
+        }
+      }
+    });
+
+    test('a decimal(p,s) within its digits, from a number or a string (K2.2)', () {
+      final decode = Json.decimalOf(5, 2);
+      expect(decode('123.45').value, '123.45');
+      expect(decode(-1.5).value, '-1.5');
+      for (final json in ['1234.5', '1.234', 1234.5, 'x']) {
+        final expected = json == 'x' ? 'decimal' : 'decimal(5,2)';
+        expect(() => decode(json), failsAt(r'$', expected), reason: '$json');
+      }
+    });
+
+    test('encode holds a decimal(p,s) to its digits and a double to a finite value, naming the field', () {
+      expect(Json.checkDecimal(Decimal.parse('123.45'), 5, 2, 'price').value, '123.45');
+      expect(
+        () => Json.checkDecimal(Decimal.parse('1.234'), 5, 2, 'price'),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'price')),
+      );
+      expect(Json.checkNumber(1.5, 'ratio'), 1.5);
+      for (final value in [double.nan, double.infinity, double.negativeInfinity]) {
+        expect(
+          () => Json.checkNumber(value, 'ratio'),
+          throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'ratio')),
+          reason: '$value',
+        );
+      }
+    });
+
+    test('an int32 within 32 bits', () {
+      expect(Json.int32Value(-2147483648), -2147483648);
+      expect(Json.int32Value(2147483647), 2147483647);
+      expect(Json.int32Value(7.0), 7);
+      for (final json in [-2147483649, 2147483648, 1.5, '1', null, double.nan]) {
+        expect(() => Json.int32Value(json), failsAt(r'$', 'int32'), reason: '$json');
+      }
+      expect(Json.checkInt32(-2147483648, 'count'), -2147483648);
+      expect(Json.checkInt32(2147483647, 'count'), 2147483647);
+      for (final value in [-2147483649, 2147483648]) {
+        expect(
+          () => Json.checkInt32(value, 'count'),
+          throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'count')),
+          reason: '$value',
+        );
+      }
+    });
+
     test('an int64 from a number or a string (K2.1)', () {
       expect(Json.int64Value(42), 42);
       expect(Json.int64Value('9007199254740991'), 9007199254740991);
@@ -118,6 +181,17 @@ void main() {
       expect('${Json.int64Value(beyond)}', '9007199254740993');
       expect('${Json.integerValue(beyond)}', '9007199254740993');
       expect(() => Json.int64Value(1e30), failsAt(r'$', 'int64'));
+    }, testOn: 'vm');
+
+    test('a double beyond ±2^53 fails where an int is exact, as it was rounded', () {
+      // As jsonDecode reads them: with a point, or beyond 64 bits, a number is a rounded double.
+      for (final json in ['9007199254740993.0', '-9223372036854775809', '9223372036854775808']) {
+        final number = jsonDecode(json);
+        expect(() => Json.int64Value(number), failsAt(r'$', 'int64'), reason: json);
+        expect(() => Json.integerValue(number), failsAt(r'$', 'integer'), reason: json);
+      }
+      expect(Json.int64Value(9007199254740991.0), 9007199254740991);
+      expect(Json.int64Value(-9007199254740991.0), -9007199254740991);
     }, testOn: 'vm');
 
     test('an int64 beyond ±2^53 fails on the web, where it cannot be read exactly', () {
@@ -148,14 +222,14 @@ void main() {
     });
 
     test('a time, a local date-time, an offset or zoned date-time and a period, each of its own type (K2.3)', () {
-      expect(Json.timeValue('09:30:00'), LocalTime(9, 30));
+      expect(Json.localTimeValue('09:30:00'), LocalTime(9, 30));
       expect(Json.localDateTimeValue('2026-10-31T09:30:00'), LocalDateTime(2026, 10, 31, 9, 30));
       expect(Json.offsetDateTimeValue('2026-10-31T09:30:00+01:00').offsetSeconds, 3600);
       expect(Json.zonedDateTimeValue('2026-10-31T09:30:00+01:00[Europe/Amsterdam]').zone, 'Europe/Amsterdam');
       expect(Json.periodValue('P1Y2M'), Period(years: 1, months: 2));
       // One type is never read as another: an offset is no local time, and a local time no point in time (K2.4).
       for (final (decode, expected, text) in [
-        (Json.timeValue, 'time', '09:30:00Z'),
+        (Json.localTimeValue, 'localTime', '09:30:00Z'),
         (Json.localDateTimeValue, 'localDateTime', '2026-10-31T09:30:00Z'),
         (Json.offsetDateTimeValue, 'offsetDateTime', '2026-10-31T09:30:00'),
         (Json.zonedDateTimeValue, 'zonedDateTime', '2026-10-31T09:30:00'),

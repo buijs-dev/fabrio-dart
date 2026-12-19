@@ -25,8 +25,9 @@ void main() {
         ('2026-10-31T08:30:00-00:00', '2026-10-31T08:30:00Z'),
         ('2026-01-01T00:30:00+01:00', '2025-12-31T23:30:00Z'),
         ('1969-12-31T23:59:59.999999999Z', '1969-12-31T23:59:59.999999999Z'),
-        ('1930-05-01T12:00:00+00:19:32', '1930-05-01T11:40:28Z'),
-        ('0000-01-01T00:00:00Z', '0000-01-01T00:00:00Z'),
+        ('1930-05-01T12:00:00+00:20', '1930-05-01T11:40:00Z'),
+        ('0001-01-01T00:00:00Z', '0001-01-01T00:00:00Z'),
+        ('2026-10-31T23:30:00-14:00', '2026-11-01T13:30:00Z'),
         ('9999-12-31T23:59:59.999999999Z', '9999-12-31T23:59:59.999999999Z'),
       ]) {
         expect('${Instant.parse(text)}', written, reason: text);
@@ -37,7 +38,7 @@ void main() {
       expect(Instant.parse('1969-12-31T23:59:59.5Z').epochSecond, -1);
     });
 
-    test('rejects other text, no offset, and a moment outside the years 0000..9999 in UTC (K2.14)', () {
+    test('rejects other text, no offset, and a moment outside the years 0001..9999 in UTC (K2.14)', () {
       for (final text in [
         '',
         '2026-10-31',
@@ -46,7 +47,10 @@ void main() {
         '2026-10-31T08:30:00Z[UTC]',
         '2026-10-31T08:30:00.1234567890Z',
         '2026-10-31T24:00:00Z',
-        '0000-01-01T00:30:00+01:00',
+        '0001-01-01T00:30:00+01:00',
+        '0000-01-01T00:00:00Z',
+        '1930-05-01T12:00:00+00:19:32',
+        '2026-10-31T08:30:00+14:01',
         '9999-12-31T23:30:00-01:00',
       ]) {
         expect(Instant.tryParse(text), isNull, reason: text);
@@ -55,6 +59,8 @@ void main() {
 
       expect(() => Instant.fromEpochSecond(0, 1000000000), throwsArgumentError);
       expect(() => Instant.fromEpochSecond(253402300800), throwsArgumentError);
+      expect(() => Instant.fromEpochSecond(-62135596801), throwsArgumentError);
+      expect('${Instant.fromEpochSecond(-62135596800)}', '0001-01-01T00:00:00Z');
     });
 
     test('compares by the moment, and is a DateTime', () {
@@ -69,5 +75,21 @@ void main() {
       expect(Instant.fromDateTime(now).toDateTime(), now);
       expect('${Instant.fromDateTime(now)}', '1969-07-20T20:17:40.123Z');
     });
+
+    test('is now, and comes from a DateTime within the years 0001..9999 only', () {
+      final before = Instant.fromDateTime(DateTime.now());
+      final now = Instant.now();
+      final after = Instant.fromDateTime(DateTime.now());
+      expect(now.isBefore(before) || now.isAfter(after), isFalse);
+      expect(after.isAfter(before) || after == before, isTrue);
+      expect(() => Instant.fromDateTime(DateTime.utc(10000)), throwsArgumentError);
+      expect(() => Instant.fromDateTime(DateTime.utc(-1, 12, 31, 23, 59, 59)), throwsArgumentError);
+    });
+
+    test('comes from a DateTime before 1970 to the microsecond', () {
+      final value = Instant.fromDateTime(DateTime.utc(1969, 12, 31, 23, 59, 59, 0, 1));
+      expect('$value', '1969-12-31T23:59:59.000001Z');
+      expect([value.epochSecond, value.nanosecond], [-1, 1000]);
+    }, testOn: 'vm');
   });
 }

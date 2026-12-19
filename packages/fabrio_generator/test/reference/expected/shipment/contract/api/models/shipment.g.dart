@@ -137,7 +137,7 @@ final class Shipment {
       destination: Json.nested(j, 'destination', Address.decode),
       state: Json.nested(j, 'state', Status.decode),
       lines: Json.nested(j, 'lines', (Object? json) => Json.listValue(json, ShipmentLine.decode)),
-      lineCount: Json.nested(j, 'lineCount', Json.integerValue),
+      lineCount: Json.nested(j, 'lineCount', Json.int32Value),
       warehouse: Json.nullable(j, 'warehouse', Json.uuidValue),
       recipient: Json.nested(j, 'recipient', Recipient.decode),
       priority: Json.nested(j, 'priority', Json.stringValue),

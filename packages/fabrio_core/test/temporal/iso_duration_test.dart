@@ -91,5 +91,28 @@ void main() {
       expect(() => IsoDuration.ofSeconds(largest, 1000000000), throwsArgumentError);
       expect(() => IsoDuration.ofSeconds(0, smallest), throwsArgumentError);
     }, testOn: 'vm');
+
+    test('reads a negative amount whose seconds or nanoseconds are zero without -0, also on the web', () {
+      for (final (text, value) in [
+        ('-PT1S', IsoDuration.ofSeconds(-1)),
+        ('-PT0.5S', IsoDuration.ofSeconds(0, -500000000)),
+        ('PT-0S', IsoDuration.zero),
+        ('-P1D', IsoDuration.ofSeconds(-86400)),
+      ]) {
+        final parsed = IsoDuration.parse(text);
+        expect(parsed, value, reason: text);
+        expect([parsed.compareTo(value), value.compareTo(parsed)], [0, 0], reason: text);
+        expect(parsed.hashCode, value.hashCode, reason: text);
+      }
+
+      expect(IsoDuration.parse('-PT1S').nanosecond.isNegative, isFalse);
+      expect(IsoDuration.parse('-PT0.5S').seconds.isNegative, isFalse);
+    });
+
+    test('comes from a Duration within ±9 223 372 036.854775807 s only', () {
+      expect(() => IsoDuration.fromDuration(const Duration(days: 106752)), throwsArgumentError);
+      expect(() => IsoDuration.fromDuration(const Duration(days: -106752)), throwsArgumentError);
+      expect(IsoDuration.fromDuration(const Duration(days: 106751)), IsoDuration.parse('P106751D'));
+    });
   });
 }

@@ -21,13 +21,16 @@ final class ShipmentLine {
 
   final int quantity;
 
-  static Map<String, Object?> encode(ShipmentLine v) => {'id': v.id.value, 'quantity': v.quantity};
+  static Map<String, Object?> encode(ShipmentLine v) => {
+    'id': v.id.value,
+    'quantity': Json.checkInt32(v.quantity, 'quantity'),
+  };
 
   static ShipmentLine decode(Object? json) {
     final j = Json.object(json);
     return ShipmentLine(
       id: Json.nested(j, 'id', Json.uuidValue),
-      quantity: Json.nested(j, 'quantity', Json.integerValue),
+      quantity: Json.nested(j, 'quantity', Json.int32Value),
     );
   }
 

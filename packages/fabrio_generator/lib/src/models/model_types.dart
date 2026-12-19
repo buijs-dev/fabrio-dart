@@ -21,7 +21,7 @@ final class ModelTypes {
   /// The scalars that are sent as the text of their `toString`.
   static const _sentAsText = [
     TypeScalarKind.date,
-    TypeScalarKind.time,
+    TypeScalarKind.localTime,
     TypeScalarKind.dateTime,
     TypeScalarKind.localDateTime,
     TypeScalarKind.offsetDateTime,
@@ -57,7 +57,7 @@ final class ModelTypes {
       TypeScalarKind.boolean => 'bool',
       TypeScalarKind.uuid => 'Uuid',
       TypeScalarKind.date => 'LocalDate',
-      TypeScalarKind.time => 'LocalTime',
+      TypeScalarKind.localTime => 'LocalTime',
       TypeScalarKind.localDateTime => 'LocalDateTime',
       TypeScalarKind.dateTime => 'Instant',
       TypeScalarKind.offsetDateTime => 'OffsetDateTime',
@@ -98,30 +98,25 @@ final class ModelTypes {
   }
 
   /// Encodes the Dart value [expression] of [type], which is not null, as a JSON value; [expression] itself when it
-  /// needs no conversion.
-  String encode(TypeIR type, String expression, [int depth = 0]) => switch (type) {
-    TypeScalarIR() => _encodeScalar(type, expression),
-    TypeRefIR(:final schema) => switch (_ref(schema)) {
-      SchemaEnumIR() => '$expression.wire',
-      final model => '${model.dartName}.encode($expression)',
-    },
-    TypeListIR(:final item) => _encodeList(item, expression, depth),
-    TypeMapIR(value: null) => expression,
-    TypeMapIR(:final value?) => _encodeMap(value, expression, depth),
-  };
+  /// needs no conversion. A value that the type does not hold, such as NaN or a decimal beyond its digits, fails with
+  /// an [ArgumentError] that names the field [name].
+  String encode(TypeIR type, String expression, String name) => _encode(type, _Encoding(expression, name));
 
   /// A `T Function(Object? json)` that decodes one value of [type].
   String decoder(TypeIR type) => switch (type) {
+    TypeScalarIR(kind: TypeScalarKind.string, secret: true) => 'Json.secretValue',
+    TypeScalarIR(kind: TypeScalarKind.decimal, :final precision?, :final scale?) =>
+      'Json.decimalOf($precision, $scale)',
     TypeScalarIR(:final kind) => switch (kind) {
       TypeScalarKind.string => 'Json.stringValue',
-      TypeScalarKind.int32 => 'Json.integerValue',
+      TypeScalarKind.int32 => 'Json.int32Value',
       TypeScalarKind.int64 => 'Json.int64Value',
       TypeScalarKind.decimal => 'Json.decimalValue',
       TypeScalarKind.float64 => 'Json.numberValue',
       TypeScalarKind.boolean => 'Json.booleanValue',
       TypeScalarKind.uuid => 'Json.uuidValue',
       TypeScalarKind.date => 'Json.dateValue',
-      TypeScalarKind.time => 'Json.timeValue',
+      TypeScalarKind.localTime => 'Json.localTimeValue',
       TypeScalarKind.localDateTime => 'Json.localDateTimeValue',
       TypeScalarKind.dateTime => 'Json.instantValue',
       TypeScalarKind.offsetDateTime => 'Json.offsetDateTimeValue',
@@ -155,34 +150,56 @@ final class ModelTypes {
     return property.nullable ? 'Json.nullable(j, $key, $decode)' : 'Json.nested(j, $key, $decode)';
   }
 
-  /// Encodes the scalar [expression] of [type]: a value type as its text or its value, bytes in base64, and an
-  /// `int64` of type string as its digits.
-  String _encodeScalar(TypeScalarIR type, String expression) => switch (type.kind) {
-    TypeScalarKind.int64 when type.string => '$expression.toString()',
-    TypeScalarKind.decimal => type.string ? '$expression.value' : '$expression.toNum()',
-    TypeScalarKind.bytes => '${_library('dart:convert', 'base64Encode')}($expression)',
-    final kind when _sentAsText.contains(kind) => '$expression.toString()',
-    final kind when _sentAsValue.contains(kind) => '$expression.value',
-    _ => expression,
+  /// Encodes [encoding] of [type], as [encode] does.
+  String _encode(TypeIR type, _Encoding encoding) => switch (type) {
+    TypeScalarIR() => _encodeScalar(type, encoding),
+    TypeRefIR(:final schema) => switch (_ref(schema)) {
+      SchemaEnumIR() => '${encoding.expression}.wire',
+      final model => '${model.dartName}.encode(${encoding.expression})',
+    },
+    TypeListIR(:final item) => _encodeList(item, encoding),
+    TypeMapIR(value: null) => encoding.expression,
+    TypeMapIR(:final value?) => _encodeMap(value, encoding),
   };
 
-  /// Encodes the list [expression] with items of [item], element by element; [expression] itself when its items
-  /// need no conversion.
-  String _encodeList(TypeIR item, String expression, int depth) {
-    final element = 'e$depth';
-    return switch (encode(item, element, depth + 1)) {
-      final encoded when encoded == element => expression,
-      final encoded => '[for (final $element in $expression) $encoded]',
+  /// Encodes the scalar [encoding] of [type]: a value type as its text or its value, bytes in base64, and an
+  /// `int64` of type string as its digits. An `int32` is held to 32 bits, a `decimal(p,s)` to its digits and a
+  /// `float64` to a finite value, which JSON has, for the field of [encoding].
+  String _encodeScalar(TypeScalarIR type, _Encoding encoding) {
+    final _Encoding(:expression, :fieldLiteral) = encoding;
+    return switch (type.kind) {
+      TypeScalarKind.int32 => 'Json.checkInt32($expression, $fieldLiteral)',
+      TypeScalarKind.int64 when type.string => '$expression.toString()',
+      TypeScalarKind.decimal => switch ((type.precision, type.scale)) {
+        (final precision?, final scale?) =>
+          'Json.checkDecimal($expression, $precision, $scale, $fieldLiteral)${type.string ? '.value' : '.toNum()'}',
+        _ => type.string ? '$expression.value' : '$expression.toNum()',
+      },
+      TypeScalarKind.float64 => 'Json.checkNumber($expression, $fieldLiteral)',
+      TypeScalarKind.bytes => '${_library('dart:convert', 'base64Encode')}($expression)',
+      final kind when _sentAsText.contains(kind) => '$expression.toString()',
+      final kind when _sentAsValue.contains(kind) => '$expression.value',
+      _ => expression,
     };
   }
 
-  /// Encodes the map [expression] with values of [value], entry by entry; [expression] itself when its values need
+  /// Encodes the list [encoding] with items of [item], element by element; its expression itself when its items need
   /// no conversion.
-  String _encodeMap(TypeIR value, String expression, int depth) {
-    final element = 'e$depth';
-    return switch (encode(value, '$element.value', depth + 1)) {
-      final encoded when encoded == '$element.value' => expression,
-      final encoded => '{for (final $element in $expression.entries) $element.key: $encoded}',
+  String _encodeList(TypeIR item, _Encoding encoding) {
+    final element = encoding.element;
+    return switch (_encode(item, encoding.deeper(element))) {
+      final encoded when encoded == element => encoding.expression,
+      final encoded => '[for (final $element in ${encoding.expression}) $encoded]',
+    };
+  }
+
+  /// Encodes the map [encoding] with values of [value], entry by entry; its expression itself when its values need no
+  /// conversion.
+  String _encodeMap(TypeIR value, _Encoding encoding) {
+    final element = encoding.element;
+    return switch (_encode(value, encoding.deeper('$element.value'))) {
+      final encoded when encoded == '$element.value' => encoding.expression,
+      final encoded => '{for (final $element in ${encoding.expression}.entries) $element.key: $encoded}',
     };
   }
 
@@ -199,4 +216,26 @@ final class ModelTypes {
     libraries.add(library);
     return name;
   }
+}
+
+/// A Dart [expression] that is encoded, of the field [field], within [depth] lists or maps of that field.
+final class _Encoding {
+  final String expression;
+  final String field;
+  final int depth;
+
+  const _Encoding(
+    this.expression,
+    this.field, [
+    this.depth = 0,
+  ]);
+
+  /// The variable of an element of [expression], when it is a list or a map: one of its own at each depth.
+  String get element => 'e$depth';
+
+  /// The name of [field] as a Dart string literal, for a failure that names it.
+  String get fieldLiteral => DartNaming.stringLiteral(field);
+
+  /// The [expression] of an element of this one, of the same field.
+  _Encoding deeper(String expression) => _Encoding(expression, field, depth + 1);
 }

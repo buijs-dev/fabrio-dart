@@ -12,13 +12,14 @@
 import 'package:meta/meta.dart';
 
 import 'temporal.dart';
+import 'temporal_writer.dart';
 
 /// A zone as it is written, with the offset it is fixed at, or [Temporal.noOffset] for a name.
 @internal
 typedef TemporalZoneText = ({String text, int offset});
 
 /// Reading the zone of a `zonedDateTime`: a name of the IANA time zone database or a fixed offset in brackets, after
-/// the offset, and the suffix tags of RFC 9557 that may follow it. Not exported: [Temporal] is how the types read it.
+/// the offset, and the suffix tags of RFC 9557 that may follow it. Not exported: the types are the API.
 @internal
 abstract final class TemporalZone {
   // ASCII code units used during parsing.
@@ -171,7 +172,7 @@ abstract final class TemporalZone {
   @pragma('vm:prefer-inline')
   static String? suffixAt(String source, int start, int offsetSeconds) {
     if (start == source.length) {
-      return Temporal.formatZoneOffset(offsetSeconds);
+      return TemporalWriter.formatZoneOffset(offsetSeconds);
     }
 
     if (source.codeUnitAt(start) != _open) {
@@ -190,42 +191,38 @@ abstract final class TemporalZone {
 
   /// The zone that [source] holds from [start] to [end], as it is written, with the offset it is fixed at, or
   /// [Temporal.noOffset] for a name: a name of the IANA time zone database, such as `Europe/Amsterdam`, an offset
-  /// `±HH:MM` or `±HH:MM:SS`, or `UTC`, `GMT` or `UT` directly followed by one, which is that offset; else a name,
+  /// `±HH:MM`, or `UTC`, `GMT` or `UT` directly followed by one, which is that offset; else a name,
   /// such as `GMT+0`. Null for other text.
   /// Whether a name exists is for the server, which knows the database.
   static TemporalZoneText? zoneAt(String source, int start, int end) {
-    if (start >= end) {
-      return null;
-    }
-
-    if (_isSign(source.codeUnitAt(start))) {
-      return _fixedZone(source, start, end);
-    }
-
-    final prefixed = _prefixedZone(source, start, end);
-    if (prefixed != null) {
-      return prefixed;
+    final fixed = _fixedOrPrefixedZone(source, start, end);
+    if (fixed != null) {
+      return fixed;
     }
 
     return _isZoneName(source, start, end) ? (text: source.substring(start, end), offset: Temporal.noOffset) : null;
   }
 
-  /// The zone in brackets from [nameStart] that is no name, and the tags after it: the zone as it is written when it
-  /// is the fixed [offsetSeconds] or a name after all, else null.
+  /// The zone in brackets from [nameStart], which [_zoneNameEnd] found to be no name, and the tags after it: the zone
+  /// as it is written when it is fixed at [offsetSeconds], else null.
   static String? _fixedSuffixAt(String source, int nameStart, int offsetSeconds) {
     final close = source.indexOf(']', nameStart);
     if (close < 0 || !_isTagsAfter(source, close)) {
       return null;
     }
 
-    final zone = zoneAt(source, nameStart, close);
-    return zone != null && _isOffsetOf(zone.offset, offsetSeconds) ? zone.text : null;
+    final zone = _fixedOrPrefixedZone(source, nameStart, close);
+    return zone != null && zone.offset == offsetSeconds ? zone.text : null;
   }
 
-  /// Whether the zone fixed at [zoneOffset], or [Temporal.noOffset] for a name, fits the offset [offsetSeconds].
-  @pragma('vm:prefer-inline')
-  static bool _isOffsetOf(int zoneOffset, int offsetSeconds) =>
-      zoneOffset == Temporal.noOffset || zoneOffset == offsetSeconds;
+  /// The zone from [start] to [end] that is a fixed offset, also after `UTC`, `GMT` or `UT`; null for other text.
+  static TemporalZoneText? _fixedOrPrefixedZone(String source, int start, int end) {
+    if (start >= end) {
+      return null;
+    }
+
+    return _isSign(source.codeUnitAt(start)) ? _fixedZone(source, start, end) : _prefixedZone(source, start, end);
+  }
 
   /// Whether the end of [source] or suffix tags that may be read follow the `]` at [close].
   @pragma('vm:prefer-inline')
@@ -305,20 +302,19 @@ abstract final class TemporalZone {
     return source.startsWith('GMT', start) ? start + 3 : -1;
   }
 
-  /// A zone that is a fixed offset, written as [Temporal.formatZoneOffset] writes it.
+  /// A zone that is a fixed offset, written as [TemporalWriter.formatZoneOffset] writes it.
   static TemporalZoneText? _fixedZone(String source, int start, int end) {
-    final length = end - start;
-    if (length != 6 && length != 9) {
+    // offsetAt reads six code units from the sign at start: the length decides that the bracket follows.
+    if (end - start != 6) {
       return null;
     }
 
-    // offsetAt reads up to nine code units from start, which may run into the bracket: the length decides.
     final offset = Temporal.offsetAt(source, start);
-    if (offset == Temporal.noOffset || Temporal.offsetLength(source, start) != length) {
+    if (offset == Temporal.noOffset) {
       return null;
     }
 
-    return (text: Temporal.formatZoneOffset(offset), offset: offset);
+    return (text: TemporalWriter.formatZoneOffset(offset), offset: offset);
   }
 
   /// Whether the suffix tags of RFC 9557 from [start] to the end of [source] may be read: `[key=value]`, each with a
@@ -422,12 +418,11 @@ abstract final class TemporalZone {
   @pragma('vm:prefer-inline')
   static bool _isAlphanumeric(int codeUnit) => _isLetter(codeUnit) || Temporal.digit(codeUnit) >= 0;
 
-  /// A part of a zone name: one to fourteen characters, starting with a letter, `.` or `_`, then also digits, `-` and
-  /// `+`; never `.` or `..`.
+  /// A part of a zone name: one character or more, starting with a letter, `.` or `_`, then also digits, `-` and `+`;
+  /// never `.` or `..`. RFC 9557 sets no length: the time zone database decides which names exist (K2.15).
   @pragma('vm:prefer-inline')
   static bool _isZonePart(String source, int start, int end) {
-    final length = end - start;
-    if (length < 1 || length > 14) {
+    if (end <= start) {
       return false;
     }
 

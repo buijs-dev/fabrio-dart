@@ -48,6 +48,8 @@ void main() {
   checkConstant();
   checkEvents();
   checkValidation(parcel);
+  checkCredentials();
+  checkContractTypes(parcel);
   print('ok');
 }
 
@@ -347,3 +349,150 @@ void checkValidation(Parcel parcel) {
     'a decimal is read from a string too',
   );
 }
+
+/// Names that the generated code uses itself, a required write-only property, and secrets that no log shows.
+void checkCredentials() {
+  const sent = Credentials(password: 'p4ss', hint: 'pet', other: 'a', identical$: 'b', format: Format.json);
+  final json = Credentials.encode(sent);
+  check(json['password'] == 'p4ss', 'a required write-only property is sent');
+  check(json['identical'] == 'b', 'a field identical is sent by its own name');
+  final received = Credentials.decode(jsonDecode(jsonEncode(json)));
+  check(received.password == null, 'and is never received');
+  check(received.format == Format.json, 'the other properties are');
+  check(
+    received == const Credentials(hint: 'pet', other: 'a', identical$: 'b', format: Format.json),
+    'a field other or identical is compared as any other',
+  );
+  check(received != const Credentials(hint: 'pet', other: 'x', identical$: 'b', format: Format.json), 'and differs');
+  check(!'$sent'.contains('p4ss'), 'toString hides a password');
+  check(!'$sent'.contains('pet'), 'and a write-only property');
+  check('$sent'.contains('other: a'), 'but shows the rest');
+  checkCredentialFailures();
+}
+
+/// A password that fails to decode leaves its value out of the failure, which a log may show; a request without a
+/// required write-only property fails to encode.
+void checkCredentialFailures() {
+  check(
+    fails<JsonDecodeException>(
+      () => Credentials.decode({'hint': 4821, 'other': 'a', 'identical': 'b', 'format': 'json'}),
+      (e) => e.path == 'hint' && e.actual == null && !'$e'.contains('4821'),
+    ),
+    'a password that is no string fails, without the value, which no log shows',
+  );
+  check(
+    fails<JsonDecodeException>(
+      () => Credentials.decode({
+        'other': 'a',
+        'identical': 'b',
+        'format': 'json',
+        'pins': ['1', 4821],
+      }),
+      (e) => e.path == 'pins[1]' && !'$e'.contains('4821'),
+    ),
+    'a password in a list that is no string fails, also without its value',
+  );
+  check(
+    failsFor('password', () => Credentials.encode(const Credentials(other: 'a', identical$: 'b', format: Format.text))),
+    'a request without a required write-only property fails, naming the property',
+  );
+}
+
+/// Whether [run] throws an [E] that [matches].
+bool fails<E extends Object>(void Function() run, bool Function(E error) matches) {
+  try {
+    run();
+    return false;
+  } on E catch (e) {
+    return matches(e);
+  }
+}
+
+/// Throws an [ArgumentError] for the field [name].
+bool failsFor(String name, void Function() encode) => fails<ArgumentError>(encode, (e) => e.name == name);
+
+/// A decimal(p,s), also in a list, holds to its type in the codec, both ways (K2.2).
+void checkContractTypes(Parcel parcel) {
+  check(
+    fails<JsonDecodeException>(
+      () => Parcel.decode({...Parcel.encode(parcel), 'weight': 1.2345}),
+      (e) => e.path == 'weight' && e.expected == 'decimal(8,3)',
+    ),
+    'a decimal(8,3) with four decimals fails to decode, naming the field and the type',
+  );
+  check(
+    fails<JsonDecodeException>(
+      () => Parcel.decode({
+        ...Parcel.encode(parcel),
+        'weights': [1.5, 1234.5],
+      }),
+      (e) => e.path == 'weights[1]',
+    ),
+    'an element of list<decimal(5,2)> beyond its digits fails to decode, naming the element',
+  );
+
+  final decoded = Parcel.decode({
+    ...Parcel.encode(parcel),
+    'weights': [1.5, 123.45],
+  });
+  check(decoded.weights!.last == Decimal.parse('123.45'), 'an element within its digits is read');
+  check(
+    failsFor('weight', () => Parcel.encode(minimalParcel(parcel, weight: Decimal.parse('1.2345')))),
+    'a decimal(p,s) beyond its digits fails to encode',
+  );
+  check(
+    failsFor('weights', () => Parcel.encode(minimalParcel(parcel, weights: [Decimal.parse('1234.5')]))),
+    'also in a list',
+  );
+  checkNumberBounds(parcel);
+}
+
+/// An int32, also in a list, and a double hold to their type when encoded, and the failure names the field (K2.2).
+void checkNumberBounds(Parcel parcel) {
+  final beyond = <(String, String, void Function())>[
+    ('count', 'an int32 beyond 2^31 - 1', () => Parcel.encode(minimalParcel(parcel, count: 2147483648))),
+    ('count', 'an int32 beyond -2^31', () => Parcel.encode(minimalParcel(parcel, count: -2147483649))),
+    (
+      'matrix',
+      'an int32 in a list beyond 32 bits',
+      () => Parcel.encode(
+        minimalParcel(
+          parcel,
+          matrix: [
+            const FrozenList.constant([2147483648]),
+          ],
+        ),
+      ),
+    ),
+    ('radius', 'NaN', () => Circle.encode(const Circle(radius: double.nan))),
+    ('radius', 'infinity', () => Circle.encode(const Circle(radius: double.infinity))),
+    ('ratio', 'NaN among more fields', () => Parcel.encode(minimalParcel(parcel, ratio: double.nan))),
+  ];
+  for (final (field, what, encode) in beyond) {
+    check(failsFor(field, encode), '$what fails to encode, naming the field');
+  }
+}
+
+/// A parcel with its required properties of [parcel], and [count], [weight], [weights], [matrix] and [ratio].
+Parcel minimalParcel(
+  Parcel parcel, {
+  int? count,
+  Decimal? weight,
+  List<Decimal>? weights,
+  List<FrozenList<int>>? matrix,
+  double? ratio,
+}) => Parcel(
+  id: parcel.id,
+  label: parcel.label,
+  count: count,
+  weight: weight ?? parcel.weight,
+  weights: weights == null ? null : FrozenList.of(weights),
+  matrix: matrix == null ? null : FrozenList.of(matrix),
+  ratio: ratio,
+  sentAt: parcel.sentAt,
+  note: null,
+  tags: parcel.tags,
+  code: parcel.code,
+  due: null,
+  token: null,
+);

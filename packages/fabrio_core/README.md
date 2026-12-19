@@ -10,7 +10,7 @@ it runs in Dart, Flutter and on the web. Generated code uses it; an app uses its
 | `Json` | decodes one JSON value into the type of a property; a failure is a `JsonDecodeException` that says where |
 | `Decimal` | a `decimal(p,s)` of the contract, exact (K2.1); `fits` checks its digits (K2.2), `compareTo` compares exactly |
 | `LocalDate` | a `date`: a day, without a time or a zone |
-| `LocalTime`, `LocalDateTime` | a `time` and a `localDateTime`: a time of day, and a date with one, to the nanosecond, without an offset or a zone; no point in time (K2.4) |
+| `LocalTime`, `LocalDateTime` | a `localTime` and a `localDateTime`: a time of day, and a date with one, to the nanosecond, without an offset or a zone; no point in time (K2.4) |
 | `Instant` | an `instant`: a point in time to the nanosecond, read with any offset and written in UTC with `Z` (K2.3) |
 | `OffsetDateTime`, `ZonedDateTime` | an `offsetDateTime` and a `zonedDateTime`: a point in time that keeps its offset, or its offset and its zone (K2.3); equal by clock, offset and zone, compared by the moment first |
 | `Period` | a `period`: years, months and days as they are written, without a time (K2.5), all of one sign; weeks are read as seven days |

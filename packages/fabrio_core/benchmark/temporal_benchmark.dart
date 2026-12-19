@@ -30,6 +30,7 @@ const _dates = ['2026-10-31', '1999-02-28', '2024-02-29', '0812-03-04'];
 const _times = ['09:30:00', '23:59:59.999999999', '00:00:00.5', '12:15:30.123'];
 const _offsets = ['+01:00', 'Z', '-05:30', '+13:45'];
 const _zones = ['Europe/Amsterdam', 'UTC', 'Asia/Kolkata', 'Pacific/Chatham'];
+const _durations = ['P1DT2H30M', 'PT0.5S', '-PT1M30S', 'PT-1M-30S'];
 
 List<BudgetCase> _cases() {
   final local = [for (var i = 0; i < 4; i++) '${_dates[i]}T${_times[i]}'];
@@ -84,6 +85,18 @@ List<BudgetCase> _readCases(List<String> local, List<String> offset) {
       yardstick: _dateTime(utcDates),
     ),
     BudgetCase(
+      name: 'read an instant',
+      budget: 11,
+      subject: _reading(offset, (text) => Instant.tryParse(text) != null),
+      yardstick: _dateTime(offset),
+    ),
+    BudgetCase(
+      name: 'read a duration',
+      budget: 15,
+      subject: _reading(_durations, (text) => IsoDuration.tryParse(text) != null),
+      yardstick: _dateTime(utcDates),
+    ),
+    BudgetCase(
       name: 'reject a date-time that is no offset date-time',
       budget: 36,
       subject: _reading(local, (text) => OffsetDateTime.tryParse(text) == null),
@@ -96,7 +109,22 @@ List<BudgetCase> _readCases(List<String> local, List<String> offset) {
 List<BudgetCase> _valueCases(List<String> offset) {
   final parsedOffsets = [for (final text in offset) OffsetDateTime.parse(text)];
   final parsedDateTimes = [for (final text in offset) DateTime.parse(text)];
+  final parsedInstants = [for (final text in offset) Instant.parse(text)];
+  final parsedDurations = [for (final text in _durations) IsoDuration.parse(text)];
+  final durations = [for (final value in parsedDurations) value.toDuration()];
   return [
+    BudgetCase(
+      name: 'write an instant',
+      budget: 3.5,
+      subject: (i) => parsedInstants[i & 3].toString().isNotEmpty,
+      yardstick: (i) => parsedDateTimes[i & 3].toIso8601String().isNotEmpty,
+    ),
+    BudgetCase(
+      name: 'write a duration',
+      budget: 3.5,
+      subject: (i) => parsedDurations[i & 3].toString().isNotEmpty,
+      yardstick: (i) => durations[i & 3].toString().isNotEmpty,
+    ),
     BudgetCase(
       name: 'write an offset date-time',
       budget: 3.7,

@@ -12,8 +12,9 @@
 import 'package:meta/meta.dart';
 
 import 'temporal.dart';
+import 'temporal_writer.dart';
 
-/// A time of day without date or zone, the Dart type of the contract scalar `time`: `09:30:00`, RFC 3339
+/// A time of day without date or zone, the Dart type of the contract scalar `localTime`: `09:30:00`, RFC 3339
 /// `partial-time`, to the nanosecond (K2.14).
 ///
 /// It is one number, the nanosecond of the day: within 2^53, so exact on the web too, and compared and hashed as that.
@@ -37,14 +38,9 @@ final class LocalTime implements Comparable<LocalTime> {
     int second = 0,
     int nanosecond = 0,
   ]) {
-    if (hour < 0 ||
-        hour > 23 ||
-        minute < 0 ||
-        minute > 59 ||
-        second < 0 ||
-        second > 59 ||
-        nanosecond < 0 ||
-        nanosecond >= Temporal.nanosPerSecond) {
+    final clock = _isBelow(hour, 24) && _isBelow(minute, 60);
+    final seconds = _isBelow(second, 60) && _isBelow(nanosecond, Temporal.nanosPerSecond);
+    if (!clock || !seconds) {
       throw ArgumentError('Invalid time: $hour:$minute:$second.$nanosecond');
     }
 
@@ -97,5 +93,8 @@ final class LocalTime implements Comparable<LocalTime> {
 
   /// `HH:MM:SS`, with the fraction of the second when there is one, as it is sent.
   @override
-  String toString() => Temporal.formatTime(nanosecondOfDay);
+  String toString() => TemporalWriter.formatTime(nanosecondOfDay);
+
+  /// Whether [value] is 0 or more, and less than [bound].
+  static bool _isBelow(int value, int bound) => value >= 0 && value < bound;
 }

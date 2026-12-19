@@ -14,10 +14,11 @@ import 'package:meta/meta.dart';
 import 'instant.dart';
 import 'local_date_time.dart';
 import 'temporal.dart';
+import 'temporal_writer.dart';
 
 /// A point in time with the offset from UTC at which it was written, the Dart type of the contract scalar
-/// `offsetDateTime`: `2026-10-31T09:30:00+01:00`, RFC 3339 `date-time`. The offset is kept (K2.3), also one with
-/// seconds, which a [DateTime] cannot do.
+/// `offsetDateTime`: `2026-10-31T09:30:00+01:00`, RFC 3339 `date-time`. The offset is kept (K2.3), which a [DateTime]
+/// cannot do: whole minutes within ±14:00 (K2.14).
 ///
 /// Equal when the clock and the offset are: 09:30+01:00 and 08:30Z are one moment, but not equal.
 /// [isAtSameMomentAs], [isBefore] and [isAfter] compare the moment, and so does [compareTo] first.
@@ -26,7 +27,7 @@ final class OffsetDateTime implements Comparable<OffsetDateTime> {
   /// The date and the time on the clock at [offsetSeconds].
   final LocalDateTime dateTime;
 
-  /// The offset from UTC in seconds, within ±18:00: 3600 for `+01:00`.
+  /// The offset from UTC in seconds, whole minutes within ±14:00: 3600 for `+01:00`.
   final int offsetSeconds;
 
   /// The seconds since 1970-01-01T00:00:00Z, worked out the first time the moment is needed.
@@ -37,26 +38,26 @@ final class OffsetDateTime implements Comparable<OffsetDateTime> {
     this.offsetSeconds,
   );
 
-  /// Throws an [ArgumentError] for an offset beyond ±18:00 (K2.14).
+  /// Throws an [ArgumentError] for an offset that is no whole number of minutes or beyond ±14:00, and for a moment
+  /// beyond the years 0001..9999 in UTC (K2.14).
   factory OffsetDateTime(
     LocalDateTime dateTime,
     int offsetSeconds,
   ) {
-    // Not abs(): the smallest int has no positive counterpart, and its abs() is itself.
-    if (offsetSeconds < -Temporal.maxOffsetSeconds || offsetSeconds > Temporal.maxOffsetSeconds) {
-      throw ArgumentError.value(offsetSeconds, 'offsetSeconds', 'Not within ±18:00');
-    }
-
+    Temporal.checkOffsetSeconds(offsetSeconds);
+    Temporal.checkYearsInUtc(dateTime.packedDate, dateTime.nanosecondOfDay, offsetSeconds);
     return OffsetDateTime._(dateTime, offsetSeconds);
   }
 
   /// The clock and the offset of [dateTime]: of its time zone when it is local, else UTC. Throws an [ArgumentError] for
-  /// a year beyond 0..9999.
+  /// a year beyond 0001..9999, and for an offset with seconds, which the time zone of the platform gives a local
+  /// [DateTime] of before standard time, such as `+00:19:32` in Amsterdam before 1937 (K2.14).
   factory OffsetDateTime.fromDateTime(DateTime dateTime) =>
       OffsetDateTime(LocalDateTime.fromDateTime(dateTime), dateTime.timeZoneOffset.inSeconds);
 
-  /// Parses RFC 3339 with `Z`, `±HH:MM` or `±HH:MM:SS`, and the forms of K2.13; null for other text, also for text
-  /// without an offset or with a zone, and for a date or time that does not exist.
+  /// Parses RFC 3339 with `Z` or `±HH:MM`, and the forms of K2.13; null for other text, also for text without an
+  /// offset or with a zone, an offset with seconds or beyond ±14:00, a date or time that does not exist, and a moment
+  /// beyond the years 0001..9999 in UTC (K2.14).
   static OffsetDateTime? tryParse(String source) {
     final end = Temporal.dateTimeEnd(source);
     if (end < 0) {
@@ -69,7 +70,11 @@ final class OffsetDateTime implements Comparable<OffsetDateTime> {
     }
 
     final dateTime = LocalDateTime.readAt(source, end);
-    return dateTime == null ? null : OffsetDateTime._(dateTime, offset);
+    if (dateTime == null || !Temporal.isWithinYearsInUtc(dateTime.packedDate, dateTime.nanosecondOfDay, offset)) {
+      return null;
+    }
+
+    return OffsetDateTime._(dateTime, offset);
   }
 
   /// Throws a [FormatException] for text that [tryParse] does not read.
@@ -78,7 +83,7 @@ final class OffsetDateTime implements Comparable<OffsetDateTime> {
 
   Duration get offset => Duration(seconds: offsetSeconds);
 
-  /// The moment, without the offset. Throws an [ArgumentError] when its year in UTC is beyond 0..9999.
+  /// The moment, without the offset.
   Instant toInstant() => Instant.fromEpochSecond(_epochSecond, dateTime.nanosecond);
 
   /// The moment as a [DateTime] in UTC: the offset is left out, and so are the nanoseconds within the microsecond.
@@ -112,9 +117,9 @@ final class OffsetDateTime implements Comparable<OffsetDateTime> {
       other is OffsetDateTime && other.offsetSeconds == offsetSeconds && other.dateTime == dateTime;
 
   @override
-  int get hashCode => dateTime.hashCode ^ (offsetSeconds << 17);
+  int get hashCode => Object.hash(dateTime, offsetSeconds);
 
   /// RFC 3339 with the offset it has, `Z` for UTC, as it is sent (K2.13).
   @override
-  String toString() => Temporal.formatDateTime(dateTime.packedDate, dateTime.nanosecondOfDay, offsetSeconds);
+  String toString() => TemporalWriter.formatDateTime(dateTime.packedDate, dateTime.nanosecondOfDay, offsetSeconds);
 }

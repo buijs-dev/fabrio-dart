@@ -50,9 +50,13 @@ final class ContractTyping {
     return key.contains('/') ? null : key.replaceAll('~1', '/').replaceAll('~0', '~');
   }
 
-  /// The contract type of the property [wire] of the schema [schema]; null when no entry maps the schema, or when the
-  /// contract type has no such property.
-  TypeExpression? propertyType(String schema, String wire) => _schemas[schema]?.resolve(_types, wire)?.property.type;
+  /// The contract type of the property [wire] of the schema [schema]; null when no entry maps the schema, when the
+  /// contract type has no such property, or when a converter or authored code maps it: its wire type is then the one
+  /// OpenAPI gives.
+  TypeExpression? propertyType(String schema, String wire) => switch (_schemas[schema]) {
+    final mapped? when !mapped.isConverted(wire) => mapped.resolve(_types, wire)?.property.type,
+    _ => null,
+  };
 
   /// The `description` of the contract type or shape that the schema [schema] maps with, or null.
   String? typeDescription(String schema) => switch (_schemas[schema]) {

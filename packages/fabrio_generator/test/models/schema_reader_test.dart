@@ -11,55 +11,10 @@
 
 import 'package:test/test.dart';
 import 'package:fabrio_generator/src/models/schema_ir.dart';
-import 'package:fabrio_generator/src/models/property_ir.dart';
 import 'package:fabrio_generator/src/models/type_ir.dart';
-import 'package:fabrio_generator/src/pipeline/problem.dart';
 
 import '../documents.dart';
-
-/// An OpenAPI document with the schemas [schemas], written at the indentation of `components/schemas`.
-String openApi(String schemas) => '''
-openapi: 3.1.0
-info: {title: models, version: 1.0.0}
-paths: {}
-components:
-  schemas:
-$schemas''';
-
-/// `mappings` that map each schema of [schemas], by its escaped key, with a contract type, toward the contract.
-String mapped(List<String> schemas) => [
-  'mappings:',
-  for (final (index, schema) in schemas.indexed)
-    '  - {source: api#/components/schemas/$schema, target: Model$index, direction: toTarget}',
-].join('\n');
-
-/// The models of source `api` when the contract maps [schemas] of the OpenAPI [document], and the problems.
-({Map<String, SchemaIR> models, List<Problem> problems}) readModels(
-  List<String> schemas,
-  String document, {
-  String contract = '',
-  Map<String, String> options = const {},
-}) {
-  final (:ir, :problems) = readText('$contract\n${mapped(schemas)}\n', openApi(document), options);
-  return (models: ir.apis.single.schemas, problems: problems);
-}
-
-/// The type of property [name] of the object model [key].
-PropertyIR property(Map<String, SchemaIR> models, String key, String name) =>
-    (models[key]! as SchemaObjectIR).properties.singleWhere((property) => property.wireName == name);
-
-/// What [select] reads of each property [names] of the object model [key], by its name.
-Map<String, Object?> properties(
-  Map<String, SchemaIR> models,
-  String key,
-  List<String> names,
-  Object? Function(PropertyIR property) select,
-) => {for (final name in names) name: select(property(models, key, name))};
-
-/// Each problem as its severity, message and pointer.
-List<String> described(List<Problem> problems) => [
-  for (final problem in problems) '${problem.severity.name} ${problem.location.pointer}: ${problem.message}',
-];
+import 'schema_documents.dart';
 
 void main() {
   group('which schemas become models', () {
@@ -615,318 +570,76 @@ mappings:
         'plain': (false, false),
       });
     });
-  });
 
-  group('types', () {
-    test('what is not supported fails, and is any JSON value meanwhile', () {
+    test('a reference to a model that is nullable, read-only or write-only makes the property so', () {
       final (:models, :problems) = readModels(
         ['Parcel'],
         r'''
     Parcel:
       type: object
+      required: [status, sealed, seal]
       properties:
-        choice: {oneOf: [{type: string}, {type: integer}, {type: 'null'}]}
-        several: {type: [string, integer]}
-        file: {type: file}
-        items: {type: array, items: {type: [string, 'null']}}
-        photo: {type: string, format: binary}
-        upload: {type: string, contentMediaType: image/png}
-        far: {$ref: 'other.yaml#/components/schemas/Far'}
-        gone: {$ref: '#/components/schemas/Gone'}
+        status: {$ref: '#/components/schemas/NullableStatus'}
+        legacy: {$ref: '#/components/schemas/LegacyStatus'}
+        sealed: {$ref: '#/components/schemas/Sealed'}
+        seal: {$ref: '#/components/schemas/Seal'}
+    NullableStatus: {type: [string, 'null'], enum: [open, closed]}
+    LegacyStatus: {type: string, nullable: true, enum: [open]}
+    Sealed: {type: object, readOnly: true, properties: {}}
+    Seal: {type: object, writeOnly: true, properties: {}}
 ''',
       );
-      expect(described(problems), [
-        'error /components/schemas/Parcel/properties/choice: oneOf is only supported as "<schema> or null", or as a '
-            'union with a discriminator',
-        'error /components/schemas/Parcel/properties/several: a schema with several types [string, integer] is not '
-            'supported',
-        'error /components/schemas/Parcel/properties/file: type "file" is not supported',
-        'error /components/schemas/Parcel/properties/items/items: nullable array items are not supported',
-        'error /components/schemas/Parcel/properties/photo: binary content has no JSON representation (K2.11), so no '
-            'model holds it',
-        'error /components/schemas/Parcel/properties/upload: binary content has no JSON representation (K2.11), so no '
-            'model holds it',
-        'error /components/schemas/Parcel/properties/far: \$ref "other.yaml#/components/schemas/Far" points into '
-            'another document, which this generator does not read yet',
-        'error /components/schemas/Parcel/properties/gone: cannot resolve \$ref "#/components/schemas/Gone"',
-      ]);
-      expect(problems[6].hint, 'bundle the OpenAPI document into one file');
-      for (final name in ['choice', 'several', 'file', 'photo', 'upload', 'far', 'gone']) {
-        expect(property(models, 'Parcel', name).type, const TypeScalarIR(TypeScalarKind.json), reason: name);
-      }
-    });
-
-    test('the contract type makes a scalar more precise, also of the items of a list, and may be binary', () {
-      final (:models, :problems) = readModels(
-        ['Parcel'],
-        r'''
-    Parcel:
-      type: object
-      properties:
-        weight: {type: number}
-        exact: {type: string}
-        count: {type: integer}
-        at: {type: string}
-        days: {type: array, items: {type: string}}
-        codes: {type: array, items: {type: string}}
-        photo: {type: string}
-''',
-        contract: r'''
-types:
-  Model0:
-    kind: value
-    properties:
-      weight: {type: 'decimal(20,3)'}
-      exact: {type: 'decimal(20,3)'}
-      count: {type: int32}
-      at: {type: offsetDateTime}
-      days: {type: 'list<date>'}
-      codes: {type: 'set<uuid>'}
-      photo: {type: binary}
-''',
-      );
-      expect(described(problems), [
-        'warning /components/schemas/Parcel/properties/weight: a decimal(20,3) sent as a JSON number is only exact up '
-            'to 15 digits in this client',
-        'error /components/schemas/Parcel/properties/photo: binary content has no JSON representation (K2.11), so no '
-            'model holds it',
-      ]);
-      expect(problems.first.hint, 'send it as a string (type: string) to keep every digit');
-      final weight = property(models, 'Parcel', 'weight');
-      expect((weight.constraints.precision, weight.constraints.scale), (20, 3));
+      expect(problems, isEmpty);
       expect(
-        properties(models, 'Parcel', ['weight', 'exact', 'count', 'at', 'days', 'codes'], (property) => property.type),
+        properties(models, 'Parcel', [
+          'status',
+          'legacy',
+          'sealed',
+          'seal',
+        ], (p) => (p.nullable, p.readOnly, p.writeOnly)),
         {
-          'weight': const TypeScalarIR(TypeScalarKind.decimal),
-          'exact': const TypeScalarIR(TypeScalarKind.decimal, string: true),
-          'count': const TypeScalarIR(TypeScalarKind.int32),
-          'at': const TypeScalarIR(TypeScalarKind.offsetDateTime),
-          'days': const TypeListIR(TypeScalarIR(TypeScalarKind.date)),
-          'codes': const TypeListIR(TypeScalarIR(TypeScalarKind.uuid)),
+          'status': (true, false, false),
+          'legacy': (true, false, false),
+          'sealed': (false, true, false),
+          'seal': (false, false, true),
         },
       );
     });
 
-    test('a pattern that does not compile fails, once for each schema, wherever it is used', () {
+    test('a part of allOf may describe or bound an inherited property, not change its type', () {
       final (:models, :problems) = readModels(
         ['Parcel'],
         r'''
     Parcel:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            size: {description: The size., maximum: 9}
+            code: {type: string, readOnly: true}
+            kind: {type: string}
+    Base:
       type: object
       properties:
-        first: {$ref: '#/components/schemas/Code'}
-        second: {$ref: '#/components/schemas/Code'}
-        third: {type: array, items: {$ref: '#/components/schemas/Code'}}
-        own: {type: string, pattern: '(?<n'}
-        letters: {type: string, pattern: '^\p{L}+$'}
-        next: {$ref: '#/components/schemas/Letters', pattern: '^[A-Z]{2}$'}
-    Code: {type: string, pattern: '[a-z'}
-    Letters: {type: string, pattern: '^\p{Lu}+$'}
+        size: {type: integer, format: int32, minimum: 1}
+        code: {type: string}
+        kind: {type: integer}
 ''',
       );
       expect(
-        [for (final problem in problems) (problem.severity, problem.location.pointer)],
-        [
-          (ProblemSeverity.error, '/components/schemas/Code'),
-          (ProblemSeverity.error, '/components/schemas/Parcel/properties/own'),
-        ],
+        properties(models, 'Parcel', ['size', 'code', 'kind'], (p) => (p.type, p.readOnly, p.description)),
+        {
+          'size': (const TypeScalarIR(TypeScalarKind.int32), false, 'The size.'),
+          'code': (const TypeScalarIR(TypeScalarKind.string), true, null),
+          'kind': (const TypeScalarIR(TypeScalarKind.int64), false, null),
+        },
       );
-      expect(problems.first.message, startsWith('the pattern "[a-z" is no regular expression this client can check: '));
-      expect(problems.last.message, startsWith('the pattern "(?<n" is no regular expression this client can check: '));
-      expect(properties(models, 'Parcel', ['letters', 'next'], (property) => property.constraints.pattern), {
-        'letters': r'^\p{L}+$',
-        'next': r'^[A-Z]{2}$',
-      });
-    });
-
-    test('a schema in several entries has the type of the first, and only its renames and those of the same type', () {
-      final (:ir, :problems) = readText(
-        r'''
-types:
-  Parcel:
-    kind: value
-    description: A parcel.
-    properties:
-      weight: {type: 'decimal(8,3)'}
-      count: {type: int32}
-  ParcelView:
-    kind: value
-    description: A view.
-    properties:
-      mass: {type: 'decimal(20,3)'}
-mappings:
-  - source: api#/components/schemas/Parcel
-    target: Parcel
-    direction: toTarget
-    properties:
-      weight: {source: grams}
-  - source: api#/components/schemas/Parcel
-    target: ParcelView
-    direction: toTarget
-    properties:
-      mass: {source: weight}
-  - source: Parcel
-    target: api#/components/schemas/Parcel
-    direction: toSource
-    properties:
-      n: {source: count}
-''',
-        openApi(r'''
-    Parcel:
-      type: object
-      properties:
-        grams: {type: number}
-        weight: {type: number}
-        n: {type: integer}
-'''),
-      );
-      expect(problems, isEmpty);
-      final models = ir.apis.single.schemas;
-      expect(models['Parcel']!.description, 'A parcel.');
-      for (final name in ['grams', 'weight']) {
-        final constraints = property(models, 'Parcel', name).constraints;
-        expect((constraints.precision, constraints.scale), (8, 3), reason: name);
-      }
-      expect(property(models, 'Parcel', 'n').type, const TypeScalarIR(TypeScalarKind.int32));
-    });
-
-    test('each type and format is a scalar kind', () {
-      final (:models, :problems) = readModels(
-        ['Parcel'],
-        r'''
-    Parcel:
-      type: object
-      properties:
-        int32: {type: integer, format: int32}
-        int64: {type: integer}
-        float: {type: number, format: float}
-        double: {type: number, format: double}
-        decimal: {type: number}
-        boolean: {type: boolean}
-        uuid: {type: string, format: uuid}
-        date: {type: string, format: date}
-        time: {type: string, format: time}
-        dateTime: {type: string, format: date-time}
-        duration: {type: string, format: duration}
-        email: {type: string, format: email}
-        uri: {type: string, format: uri}
-        uriReference: {type: string, format: uri-reference}
-        byte: {type: string, format: byte}
-        password: {type: string, format: password}
-        string: {type: string}
-        json: {}
-''',
-      );
-      expect(problems, isEmpty);
-      final kinds = {
-        for (final property in (models['Parcel']! as SchemaObjectIR).properties)
-          property.wireName: (property.type as TypeScalarIR).kind,
-      };
-      expect(kinds, {
-        'int32': TypeScalarKind.int32,
-        'int64': TypeScalarKind.int64,
-        'float': TypeScalarKind.float64,
-        'double': TypeScalarKind.float64,
-        'decimal': TypeScalarKind.decimal,
-        'boolean': TypeScalarKind.boolean,
-        'uuid': TypeScalarKind.uuid,
-        'date': TypeScalarKind.date,
-        'time': TypeScalarKind.time,
-        'dateTime': TypeScalarKind.dateTime,
-        'duration': TypeScalarKind.duration,
-        'email': TypeScalarKind.email,
-        'uri': TypeScalarKind.uri,
-        'uriReference': TypeScalarKind.uri,
-        'byte': TypeScalarKind.bytes,
-        'password': TypeScalarKind.string,
-        'string': TypeScalarKind.string,
-        'json': TypeScalarKind.json,
-      });
-    });
-
-    test('bounds: a flag in OpenAPI 3.0, the bound itself in 3.1', () {
-      final (:models, :problems) = readModels(
-        ['Parcel'],
-        r'''
-    Parcel:
-      type: object
-      properties:
-        old: {type: integer, minimum: 1, exclusiveMinimum: true, maximum: 9, exclusiveMaximum: false}
-        new: {type: integer, exclusiveMinimum: 1, exclusiveMaximum: 9}
-        loose: {type: integer, minimum: low}
-''',
-      );
-      expect(problems, isEmpty);
-      final old = property(models, 'Parcel', 'old').constraints;
-      expect((old.minimum, old.exclusiveMinimum, old.maximum, old.exclusiveMaximum), (1, true, 9, false));
-      final now = property(models, 'Parcel', 'new').constraints;
-      expect((now.minimum, now.exclusiveMinimum, now.maximum, now.exclusiveMaximum), (1, true, 9, true));
-      expect(property(models, 'Parcel', 'loose').constraints.minimum, isNull);
-    });
-
-    test('an alias keeps its constraints, and those of the property win', () {
-      final (:models, :problems) = readModels(
-        ['Parcel'],
-        r'''
-    Parcel:
-      type: object
-      properties:
-        code: {$ref: '#/components/schemas/Code', maxLength: 6, minimum: 2}
-        nested: {$ref: '#/components/schemas/Nested'}
-    Code: {type: string, minLength: 2, maxLength: 8, maximum: 3, exclusiveMaximum: true, description: A code.}
-    Nested: {$ref: '#/components/schemas/Code'}
-''',
-      );
-      expect(problems, isEmpty);
-      final code = property(models, 'Parcel', 'code');
-      expect((code.description, code.constraints.minLength, code.constraints.maxLength), ('A code.', 2, 6));
-      expect((code.constraints.minimum, code.constraints.maximum, code.constraints.exclusiveMaximum), (2, 3, true));
-      expect(property(models, 'Parcel', 'nested').constraints.maxLength, 8);
-    });
-    test('the values of a map take the type of map<K, V> of the contract', () {
-      final (:models, :problems) = readModels(
-        ['Parcel'],
-        r'''
-    Parcel:
-      type: object
-      properties:
-        due: {type: object, additionalProperties: {type: string}}
-        weights: {type: object, additionalProperties: {type: string}}
-''',
-        contract: r'''
-types:
-  Model0:
-    kind: value
-    properties:
-      due: {type: 'map<string, date>'}
-      weights: {type: 'map<string, decimal(8,3)>'}
-''',
-      );
-      expect(problems, isEmpty);
-      expect(property(models, 'Parcel', 'due').type, const TypeMapIR(TypeScalarIR(TypeScalarKind.date)));
-      expect(
-        property(models, 'Parcel', 'weights').type,
-        const TypeMapIR(TypeScalarIR(TypeScalarKind.decimal, string: true)),
-      );
-    });
-
-    test('an exclusive flag of OpenAPI 3.0 next to a reference makes the bound of the alias exclusive', () {
-      final (:models, :problems) = readModels(
-        ['Parcel'],
-        r'''
-    Parcel:
-      type: object
-      properties:
-        flag: {allOf: [{$ref: '#/components/schemas/Count'}], exclusiveMinimum: true, exclusiveMaximum: true}
-        bound: {allOf: [{$ref: '#/components/schemas/Count'}], minimum: 1}
-    Count: {type: integer, minimum: 0, maximum: 9}
-''',
-      );
-      expect(problems, isEmpty);
-      final flag = property(models, 'Parcel', 'flag').constraints;
-      expect((flag.minimum, flag.exclusiveMinimum, flag.maximum, flag.exclusiveMaximum), (0, true, 9, true));
-      final bound = property(models, 'Parcel', 'bound').constraints;
-      expect((bound.minimum, bound.exclusiveMinimum, bound.maximum, bound.exclusiveMaximum), (1, false, 9, false));
+      final size = property(models, 'Parcel', 'size').constraints;
+      expect((size.minimum, size.maximum), (1, 9));
+      expect(described(problems), [
+        'error /components/schemas/Parcel/allOf/1/properties/kind: the parts of allOf give this property another type '
+            'than /components/schemas/Base/properties/kind does',
+      ]);
     });
   });
 }

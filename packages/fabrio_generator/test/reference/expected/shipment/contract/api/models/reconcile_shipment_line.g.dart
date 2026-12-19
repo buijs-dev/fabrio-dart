@@ -24,14 +24,14 @@ final class ReconcileShipmentLine {
 
   static Map<String, Object?> encode(ReconcileShipmentLine v) => {
     if (v.id case final x?) 'id': x.value,
-    'quantity': v.quantity,
+    'quantity': Json.checkInt32(v.quantity, 'quantity'),
   };
 
   static ReconcileShipmentLine decode(Object? json) {
     final j = Json.object(json);
     return ReconcileShipmentLine(
       id: Json.nestedOrNull(j, 'id', Json.uuidValue),
-      quantity: Json.nested(j, 'quantity', Json.integerValue),
+      quantity: Json.nested(j, 'quantity', Json.int32Value),
     );
   }
 

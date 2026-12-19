@@ -9,16 +9,11 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import 'dart:typed_data';
-
 import 'package:meta/meta.dart';
 
-import 'temporal_writer.dart';
-import 'temporal_zone.dart';
-
-/// What the types of dates and times share: reading their text code unit by code unit, the calendar, and writing their
-/// text into one buffer of code units. Not exported: the types are the API. The zone of a `zonedDateTime` is read by
-/// [TemporalZone], and the text is written by [TemporalWriter]; this is where the types find both.
+/// What the types of dates and times share: reading their text code unit by code unit, and the calendar. Not exported:
+/// the types are the API. The zone of a `zonedDateTime` is read by `TemporalZone`, and the text is written by
+/// `TemporalWriter`, which the types use directly.
 ///
 /// It reads leniently and writes strictly (K2.13): it reads each form of "Dates and times on the wire" of the contract
 /// format, and writes the one written form. A date is packed into one `int` as `year << 9 | month << 5 | day`: 23 bits,
@@ -31,15 +26,15 @@ abstract final class Temporal {
   static const nanosPerDay = 24 * nanosPerHour;
   static const secondsPerDay = 86400;
 
-  /// The most an offset is, either way, in seconds: ±18:00 (K2.14).
-  static const maxOffsetSeconds = 18 * 3600;
+  /// The most an offset is, either way, in seconds: ±14:00 (K2.14).
+  static const maxOffsetSeconds = 14 * 3600;
 
   /// What [offsetAt] gives for text that is no offset; no offset is that far from UTC.
   static const noOffset = -0x40000000;
 
-  /// The seconds since 1970-01-01T00:00:00Z of 0000-01-01T00:00:00Z and of 9999-12-31T23:59:59Z: the instants whose
-  /// year in UTC is one that `YYYY` writes (K2.14).
-  static const minEpochSecond = -62167219200;
+  /// The seconds since 1970-01-01T00:00:00Z of 0001-01-01T00:00:00Z and of 9999-12-31T23:59:59Z: the instants whose
+  /// year in UTC is within 0001..9999 (K2.14).
+  static const minEpochSecond = -62135596800;
   static const maxEpochSecond = 253402300799;
 
   // ASCII code units used during parsing.
@@ -81,9 +76,9 @@ abstract final class Temporal {
     return d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 ? -1 : d0 * 1000 + d1 * 100 + d2 * 10 + d3;
   }
 
-  /// Whether [year] is one that `YYYY` writes.
+  /// Whether [year] is within 0001..9999 (K2.14).
   @pragma('vm:prefer-inline')
-  static bool isValidYear(int year) => year >= 0 && year <= 9999;
+  static bool isValidYear(int year) => year >= 1 && year <= 9999;
 
   /// Whether [month] and [day] form a date in [year] (proleptic Gregorian calendar).
   @pragma('vm:prefer-inline')
@@ -113,7 +108,7 @@ abstract final class Temporal {
     final year = fourDigits(source, offset);
     final month = twoDigits(source, offset + 5);
     final day = twoDigits(source, offset + 8);
-    if (year < 0 || !isValidMonthDay(year, month, day)) {
+    if (!isValidYear(year) || !isValidMonthDay(year, month, day)) {
       return -1;
     }
 
@@ -179,8 +174,8 @@ abstract final class Temporal {
     return nanos + second * nanosPerSecond + _fractionAt(source, offset + 9, end);
   }
 
-  /// The offset from [offset] in seconds: `Z` (or `z`), `±HH:MM` or `±HH:MM:SS` within ±18:00; [noOffset] for other
-  /// text. `-00:00` is UTC. [offsetLength] tells its length.
+  /// The offset from [offset] in seconds: `Z` (or `z`), or `±HH:MM` within ±14:00; [noOffset] for other text. `-00:00`
+  /// is UTC. [offsetLength] tells its length.
   static int offsetAt(String source, int offset) {
     if (offset >= source.length) {
       return noOffset;
@@ -196,29 +191,46 @@ abstract final class Temporal {
       return noOffset;
     }
 
-    return sign == _hyphen ? -seconds : seconds;
+    // Not -0: on the web an int is a double, and -0.0 is equal to 0 but compares below it.
+    return sign == _hyphen && seconds > 0 ? -seconds : seconds;
   }
 
-  /// The length of the offset from [offset] that [offsetAt] read: one for `Z`, nine with seconds, else six.
+  /// The length of the offset from [offset] that [offsetAt] read: one for `Z`, else six.
   @pragma('vm:prefer-inline')
-  static int offsetLength(String source, int offset) {
-    if (_isZ(source.codeUnitAt(offset))) {
-      return 1;
+  static int offsetLength(String source, int offset) => _isZ(source.codeUnitAt(offset)) ? 1 : 6;
+
+  /// Throws an [ArgumentError] for [offsetSeconds] that are no whole number of minutes, or beyond ±14:00 (K2.14).
+  static void checkOffsetSeconds(int offsetSeconds) {
+    if (!_isWithinMaxOffset(offsetSeconds) || offsetSeconds % 60 != 0) {
+      throw ArgumentError.value(offsetSeconds, 'offsetSeconds', 'Not whole minutes within ±14:00');
+    }
+  }
+
+  /// Whether [offsetSeconds] are within ±14:00. Not abs(): the smallest int has no positive counterpart, and its abs()
+  /// is itself.
+  static bool _isWithinMaxOffset(int offsetSeconds) =>
+      offsetSeconds >= -maxOffsetSeconds && offsetSeconds <= maxOffsetSeconds;
+
+  /// Throws an [ArgumentError] when the clock of a packed [date] and [nanosecondOfDay] at [offsetSeconds] is beyond the
+  /// years 0001..9999 in UTC (K2.14).
+  static void checkYearsInUtc(int date, int nanosecondOfDay, int offsetSeconds) {
+    if (!isWithinYearsInUtc(date, nanosecondOfDay, offsetSeconds)) {
+      throw ArgumentError.value(offsetSeconds, 'offsetSeconds', 'The moment is beyond the years 0001..9999 in UTC');
+    }
+  }
+
+  /// Whether the clock of a packed [date] and [nanosecondOfDay] at [offsetSeconds] is within the years 0001..9999 in UTC
+  /// too (K2.14). An offset is less than a day, so only a clock on the first or the last day can be beyond them.
+  @pragma('vm:prefer-inline')
+  static bool isWithinYearsInUtc(int date, int nanosecondOfDay, int offsetSeconds) {
+    final year = yearOf(date);
+    if (year > 1 && year < 9999) {
+      return true;
     }
 
-    return _hasOffsetSeconds(source, offset) ? 9 : 6;
+    final seconds = epochSecond(date, nanosecondOfDay, offsetSeconds);
+    return seconds >= minEpochSecond && seconds <= maxEpochSecond;
   }
-
-  /// Reads what may follow the offset of a `zonedDateTime`, from [start] to the end of [source]: the zone as it is
-  /// written, or null (see [TemporalZone.suffixAt]).
-  @pragma('vm:prefer-inline')
-  static String? zoneSuffixAt(String source, int start, int offsetSeconds) =>
-      TemporalZone.suffixAt(source, start, offsetSeconds);
-
-  /// The zone that [source] holds from [start] to [end], as it is written, with the offset it is fixed at, or
-  /// [noOffset] for a name; null for text that is no zone (see [TemporalZone.zoneAt]).
-  @pragma('vm:prefer-inline')
-  static TemporalZoneText? zoneAt(String source, int start, int end) => TemporalZone.zoneAt(source, start, end);
 
   /// The days since 1970-01-01 of a date (H. Hinnant, `days_from_civil`): integer steps only, no [DateTime].
   static int epochDay(int year, int month, int day) {
@@ -265,40 +277,6 @@ abstract final class Temporal {
     nanosecondOfDay ~/ 1000 % 1000,
   );
 
-  /// `YYYY-MM-DD` of a packed date.
-  @pragma('vm:prefer-inline')
-  static String formatDate(int date) => TemporalWriter.formatDate(date);
-
-  /// `HH:MM:SS`, and the fraction without trailing zeros when there is one.
-  @pragma('vm:prefer-inline')
-  static String formatTime(int nanosecondOfDay) => TemporalWriter.formatTime(nanosecondOfDay);
-
-  /// A fixed offset as the zone of a `zonedDateTime` writes it: `±HH:MM`, `±HH:MM:SS` when its seconds are not zero,
-  /// and `+00:00` for UTC, as RFC 9557 has no `Z` for a zone.
-  @pragma('vm:prefer-inline')
-  static String formatZoneOffset(int offsetSeconds) => TemporalWriter.formatZoneOffset(offsetSeconds);
-
-  /// `YYYY-MM-DDTHH:MM:SS` and the fraction, followed by the offset unless it is [noOffset], and the zone in brackets
-  /// unless it is null; one string, written once (K2.13).
-  @pragma('vm:prefer-inline')
-  static String formatDateTime(int date, int nanosecondOfDay, [int offsetSeconds = noOffset, String? zone]) =>
-      TemporalWriter.formatDateTime(date, nanosecondOfDay, offsetSeconds, zone);
-
-  /// Writes `YYYY-MM-DD` of a packed date into [buffer] from [offset]; the end.
-  @pragma('vm:prefer-inline')
-  static int writeDate(Uint8List buffer, int offset, int date) => TemporalWriter.writeDate(buffer, offset, date);
-
-  /// Writes `HH:MM:SS` into [buffer] from [offset], and the fraction without trailing zeros; the end.
-  @pragma('vm:prefer-inline')
-  static int writeTime(Uint8List buffer, int offset, int nanosecondOfDay) =>
-      TemporalWriter.writeTime(buffer, offset, nanosecondOfDay);
-
-  /// Writes `.` and the digits of [nanos] without trailing zeros into [buffer] from [offset], or nothing for zero; the
-  /// end.
-  @pragma('vm:prefer-inline')
-  static int writeFraction(Uint8List buffer, int offset, int nanos) =>
-      TemporalWriter.writeFraction(buffer, offset, nanos);
-
   /// The end of the one to nine digits of a fraction from [start], or `-1` for no digits or more than nine: nanoseconds
   /// (K2.14).
   @pragma('vm:prefer-inline')
@@ -326,7 +304,7 @@ abstract final class Temporal {
     return fraction;
   }
 
-  /// The seconds of `HH:MM` or `HH:MM:SS` after the sign at [offset], within ±18:00, or `-1` for other text.
+  /// The seconds of `HH:MM` after the sign at [offset], within ±14:00, or `-1` for other text.
   @pragma('vm:prefer-inline')
   static int _offsetSecondsAt(String source, int offset) {
     if (source.length < offset + 6 || source.codeUnitAt(offset + 3) != _colon) {
@@ -339,19 +317,9 @@ abstract final class Temporal {
       return -1;
     }
 
-    final seconds = _hasOffsetSeconds(source, offset) ? _atMost(twoDigits(source, offset + 7), 59) : 0;
-    if (seconds < 0) {
-      return -1;
-    }
-
-    final total = hours * 3600 + minutes * 60 + seconds;
+    final total = hours * 3600 + minutes * 60;
     return total > maxOffsetSeconds ? -1 : total;
   }
-
-  /// Whether the offset at [offset] has `:SS`.
-  @pragma('vm:prefer-inline')
-  static bool _hasOffsetSeconds(String source, int offset) =>
-      source.length >= offset + 9 && source.codeUnitAt(offset + 6) == _colon;
 
   /// Whether [source] has a digit at [index].
   @pragma('vm:prefer-inline')

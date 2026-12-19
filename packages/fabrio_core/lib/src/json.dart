@@ -32,16 +32,28 @@ final class JsonDecodeException implements Exception {
   /// What the contract promises at [path], such as `uuid` or `Recipient`.
   final String expected;
 
-  /// The value found instead.
+  /// The value found instead; null for a secret, which [Json.secretValue] never shows.
   final Object? actual;
 
   final List<String> _path;
+
+  /// Whether the value is a secret, such as a password: neither [actual] nor [toString] gives it.
+  final bool _secret;
 
   JsonDecodeException(
     this.expected,
     this.actual, [
     List<String> path = const [],
-  ]) : _path = List.unmodifiable(path);
+  ]) : _path = List.unmodifiable(path),
+       _secret = false;
+
+  /// A secret that does not have the form the contract promises, without the value found.
+  JsonDecodeException._secret(
+    this.expected, [
+    List<String> path = const [],
+  ]) : actual = null,
+       _path = List.unmodifiable(path),
+       _secret = true;
 
   /// Where the value is: `$` for the document itself, else the keys and indexes that lead to it.
   String get path {
@@ -61,10 +73,13 @@ final class JsonDecodeException implements Exception {
   }
 
   /// A copy with [segment] in front of the path.
-  JsonDecodeException at(String segment) => JsonDecodeException(expected, actual, [segment, ..._path]);
+  JsonDecodeException at(String segment) => _secret
+      ? JsonDecodeException._secret(expected, [segment, ..._path])
+      : JsonDecodeException(expected, actual, [segment, ..._path]);
 
   @override
-  String toString() => 'JsonDecodeException at $path: expected $expected, got ${_describe(actual)}';
+  String toString() =>
+      'JsonDecodeException at $path: expected $expected, got ${_secret ? 'a value that is not shown' : _describe(actual)}';
 
   static String _describe(Object? value) => switch (value) {
     null => 'null',
@@ -73,17 +88,17 @@ final class JsonDecodeException implements Exception {
   };
 }
 
-/// What the decoders of generated models call.
+/// What the codecs of generated models call.
 ///
-/// Each returns the typed value, or throws a [JsonDecodeException] with the path of the offending value. Generated
-/// code calls them in straight lines, without reflection.
+/// Each decoder returns the typed value, or throws a [JsonDecodeException] with the path of the offending value. The
+/// checks of `encode`, `check…`, return the value, or throw an [ArgumentError] that names the field, for a value that
+/// its type of the contract does not hold. Generated code calls them in straight lines, without reflection.
 abstract final class Json {
   // On the web an int is a double: identical(0, 0.0) holds there.
   static const _web = identical(0, 0.0);
   static const _maxSafe = 9007199254740991;
-  // Signed 64-bit integer bounds as exact doubles: [-2^63, 2^63).
-  static const _minInt64Double = -9223372036854775808.0;
-  static const _maxInt64ExclusiveDouble = 9223372036854775808.0;
+  static const _minInt32 = -2147483648;
+  static const _maxInt32 = 2147483647;
   static final _integerText = RegExp(r'^-?\d+$');
   static final _decimalText = RegExp(r'^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$');
 
@@ -151,6 +166,10 @@ abstract final class Json {
 
   static String stringValue(Object? json) => json is String ? json : throw JsonDecodeException('string', json);
 
+  /// A string that is a secret, such as a password (`format: password`): as [stringValue], but a value that is no
+  /// string is not in the [JsonDecodeException], so that no log or crash report holds it.
+  static String secretValue(Object? json) => json is String ? json : throw JsonDecodeException._secret('string');
+
   /// An integer. On the web a number is a double: one beyond ±2^53 is not exact there, so it fails, as an int64 does.
   static int integerValue(Object? json) {
     final value = _asInt(json);
@@ -160,6 +179,19 @@ abstract final class Json {
 
     return value;
   }
+
+  /// An `int32`: an integer from -2^31 to 2^31 - 1. One beyond fails rather than being read as a value that the
+  /// server, which holds 32 bits, never sent.
+  static int int32Value(Object? json) {
+    final value = _asInt(json);
+    if (value == null || !_isInt32(value)) {
+      throw JsonDecodeException('int32', json);
+    }
+
+    return value;
+  }
+
+  static bool _isInt32(int value) => value >= _minInt32 && value <= _maxInt32;
 
   /// An `int64`, from a number or a string (as OpenAPI allows) of decimal digits only, as a server writes it: no sign
   /// `+`, no hexadecimal, no whitespace. On the web a number is a double: a value beyond ±2^53 cannot be read exactly
@@ -181,9 +213,11 @@ abstract final class Json {
     return value;
   }
 
-  /// A `decimal`, from a number or a string (as OpenAPI allows); exact, never through floating point (K2.1). A string
-  /// is as a server writes it: no sign `+`, no whitespace, and an exponent where `BigDecimal.toString` of Java writes
-  /// one (`1E-7`). [Decimal.tryParse] reads more, for the text of a form field.
+  /// A `decimal`, from a string or a number (as OpenAPI allows). A string is read exactly, never through floating
+  /// point (K2.1): as a server writes it, with no sign `+`, no whitespace, and an exponent where `BigDecimal.toString`
+  /// of Java writes one (`1E-7`). [Decimal.tryParse] reads more, for the text of a form field. A number is what
+  /// `jsonDecode` made of it, a double: exact for up to 15 significant digits only, as [Decimal.fromNum] says, so a
+  /// decimal that needs more is sent as a string.
   static Decimal decimalValue(Object? json) {
     final value = switch (json) {
       final String text when _decimalText.hasMatch(text) => Decimal.tryParse(text),
@@ -192,6 +226,26 @@ abstract final class Json {
     };
     return value ?? (throw JsonDecodeException('decimal', json));
   }
+
+  /// A `decimal(precision, scale)`: as [decimalValue], and a value beyond its digits fails, as one beyond 32 bits
+  /// does for an `int32` (K2.2).
+  static Decimal Function(Object? json) decimalOf(int precision, int scale) => (json) {
+    final value = decimalValue(json);
+    return value.fits(precision, scale) ? value : throw JsonDecodeException('decimal($precision,$scale)', json);
+  };
+
+  /// [value] of the field [name], an `int32`, when it fits 32 bits: -2^31 to 2^31 - 1.
+  static int checkInt32(int value, String name) =>
+      value >= _minInt32 && value <= _maxInt32 ? value : throw ArgumentError.value(value, name, 'does not fit int32');
+
+  /// [value] of the field [name], a `decimal(precision, scale)`, when it fits its digits (K2.2).
+  static Decimal checkDecimal(Decimal value, int precision, int scale, String name) => value.fits(precision, scale)
+      ? value
+      : throw ArgumentError.value(value, name, 'does not fit decimal($precision,$scale)');
+
+  /// [value] of the field [name], a `float64`, when it is finite: JSON has no NaN and no infinity.
+  static double checkNumber(double value, String name) =>
+      value.isFinite ? value : throw ArgumentError.value(value, name, 'is not finite, which JSON requires');
 
   static double numberValue(Object? json) =>
       json is num && json.isFinite ? json.toDouble() : throw JsonDecodeException('number', json);
@@ -208,9 +262,9 @@ abstract final class Json {
   static Instant instantValue(Object? json) =>
       (json is String ? Instant.tryParse(json) : null) ?? (throw JsonDecodeException('instant', json));
 
-  /// A `time`: `HH:MM:SS` or `HH:MM`, without an offset.
-  static LocalTime timeValue(Object? json) =>
-      (json is String ? LocalTime.tryParse(json) : null) ?? (throw JsonDecodeException('time', json));
+  /// A `localTime`: `HH:MM:SS` or `HH:MM`, without an offset.
+  static LocalTime localTimeValue(Object? json) =>
+      (json is String ? LocalTime.tryParse(json) : null) ?? (throw JsonDecodeException('localTime', json));
 
   /// A `localDateTime`: without an offset or a zone (K2.4).
   static LocalDateTime localDateTimeValue(Object? json) =>
@@ -284,10 +338,10 @@ abstract final class Json {
 
   // On the VM, every `int` is already an exact signed 64-bit integer (avoiding `truncateToDouble()`, which loses
   // precision beyond ±2^53). On the web, every number is a double and infinity is an `int` too, so we require a
-  // finite integral value. Doubles outside signed 64-bit range are rejected instead of being clamped by `toInt()`.
+  // finite integral value.
   static int? _asInt(Object? value) => switch (value) {
     final int integer when !_web => integer,
-    final num number when _isIntegral(number) && _fitsInt64(number) => number.toInt(),
+    final num number when _isIntegral(number) && _isExactDouble(number) => number.toInt(),
     _ => null,
   };
 
@@ -295,10 +349,12 @@ abstract final class Json {
   @pragma('vm:prefer-inline')
   static bool _isIntegral(num value) => value.isFinite && value == value.truncateToDouble();
 
-  /// Whether the integral [value] fits a signed 64-bit integer; on the web every number does, as an int there is a
-  /// double.
+  /// Whether the integral double [value] names one integer only. On the VM `dart:convert` reads an integer as an
+  /// exact `int`, and a double only for `1.0`, `1e3` or a number beyond 64 bits: beyond ±2^53 such a double is
+  /// rounded, as `9007199254740993.0` to `9007199254740992`, so it fails instead (K2.1). On the web every number is a
+  /// double, and [_isUnsafeOnWeb] gives the reason.
   @pragma('vm:prefer-inline')
-  static bool _fitsInt64(num value) => _web || (value >= _minInt64Double && value < _maxInt64ExclusiveDouble);
+  static bool _isExactDouble(num value) => _web || value.abs() <= _maxSafe;
 
   /// Whether [value] is beyond ±2^53 on the web, where a number that large is not exact.
   @pragma('vm:prefer-inline')

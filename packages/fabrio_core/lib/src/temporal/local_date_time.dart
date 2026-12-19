@@ -14,6 +14,7 @@ import 'package:meta/meta.dart';
 import 'local_date.dart';
 import 'local_time.dart';
 import 'temporal.dart';
+import 'temporal_writer.dart';
 
 /// A date and a time of day without offset or zone, the Dart type of the contract scalar `localDateTime`:
 /// `2026-10-31T09:30:00`. It is no point in time: it becomes one only with a time zone (K2.4).
@@ -49,7 +50,7 @@ final class LocalDateTime implements Comparable<LocalDateTime> {
   ) => LocalDateTime._(Temporal.packDate(date.year, date.month, date.day), time.nanosecondOfDay);
 
   /// The date and the time on the clock of [dateTime], local or UTC as it is, to the microsecond; its offset is left
-  /// out. Throws an [ArgumentError] for a year beyond 0..9999.
+  /// out. Throws an [ArgumentError] for a year beyond 0001..9999.
   factory LocalDateTime.fromDateTime(DateTime dateTime) => LocalDateTime(
     dateTime.year,
     dateTime.month,
@@ -117,9 +118,9 @@ final class LocalDateTime implements Comparable<LocalDateTime> {
       other is LocalDateTime && other._date == _date && other.nanosecondOfDay == nanosecondOfDay;
 
   @override
-  int get hashCode => _date ^ nanosecondOfDay.hashCode;
+  int get hashCode => Object.hash(_date, nanosecondOfDay);
 
   /// `YYYY-MM-DDTHH:MM:SS`, with the fraction of the second when there is one, as it is sent.
   @override
-  String toString() => Temporal.formatDateTime(_date, nanosecondOfDay);
+  String toString() => TemporalWriter.formatDateTime(_date, nanosecondOfDay);
 }

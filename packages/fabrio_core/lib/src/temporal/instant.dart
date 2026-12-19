@@ -12,6 +12,7 @@
 import 'package:meta/meta.dart';
 
 import 'temporal.dart';
+import 'temporal_writer.dart';
 
 /// A point in time, the Dart type of the contract scalar `instant`, to the nanosecond (K2.14): `2026-10-31T08:30:00Z`.
 ///
@@ -20,7 +21,7 @@ import 'temporal.dart';
 /// offset, and the point in time it names, and writes UTC with `Z` (K2.3).
 @immutable
 final class Instant implements Comparable<Instant> {
-  /// The seconds since 1970-01-01T00:00:00Z, within the years 0000..9999 in UTC.
+  /// The seconds since 1970-01-01T00:00:00Z, within the years 0001..9999 in UTC.
   final int epochSecond;
 
   /// The nanoseconds within the second: 0 up to 999 999 999.
@@ -31,7 +32,7 @@ final class Instant implements Comparable<Instant> {
     this.nanosecond,
   );
 
-  /// Throws an [ArgumentError] for a nanosecond beyond the second, and for a moment outside the years 0000..9999 in
+  /// Throws an [ArgumentError] for a nanosecond beyond the second, and for a moment outside the years 0001..9999 in
   /// UTC (K2.14).
   factory Instant.fromEpochSecond(
     int epochSecond, [
@@ -42,13 +43,14 @@ final class Instant implements Comparable<Instant> {
     }
 
     if (epochSecond < Temporal.minEpochSecond || epochSecond > Temporal.maxEpochSecond) {
-      throw ArgumentError.value(epochSecond, 'epochSecond', 'Not within the years 0000..9999');
+      throw ArgumentError.value(epochSecond, 'epochSecond', 'Not within the years 0001..9999');
     }
 
     return Instant._(epochSecond, nanosecond);
   }
 
-  /// The moment of [dateTime], to the microsecond.
+  /// The moment of [dateTime], to the microsecond. Throws an [ArgumentError] for a moment outside the years 0001..9999
+  /// in UTC.
   factory Instant.fromDateTime(DateTime dateTime) {
     final millis = dateTime.millisecondsSinceEpoch;
     var seconds = millis ~/ 1000;
@@ -64,8 +66,9 @@ final class Instant implements Comparable<Instant> {
   /// Now, to the microsecond the clock of the platform gives.
   factory Instant.now() => Instant.fromDateTime(DateTime.now());
 
-  /// Parses RFC 3339 with any offset, `Z` or `±HH:MM` or `±HH:MM:SS`, and the forms of K2.13; null for other text,
-  /// also for text without an offset (K2.4), and for a moment outside the years 0000..9999 in UTC.
+  /// Parses RFC 3339 with any offset, `Z` or `±HH:MM`, and the forms of K2.13; null for other text, also for text
+  /// without an offset (K2.4), an offset with seconds or beyond ±14:00, and a moment outside the years 0001..9999 in UTC
+  /// (K2.14).
   static Instant? tryParse(String source) {
     final end = Temporal.dateTimeEnd(source);
     if (end < 0) {
@@ -113,7 +116,7 @@ final class Instant implements Comparable<Instant> {
       other is Instant && other.epochSecond == epochSecond && other.nanosecond == nanosecond;
 
   @override
-  int get hashCode => epochSecond.hashCode ^ nanosecond;
+  int get hashCode => Object.hash(epochSecond, nanosecond);
 
   /// RFC 3339 in UTC with `Z`, the fraction without trailing zeros, as it is sent (K2.3, K2.13).
   @override
@@ -125,7 +128,7 @@ final class Instant implements Comparable<Instant> {
       secondOfDay += Temporal.secondsPerDay;
     }
 
-    return Temporal.formatDateTime(
+    return TemporalWriter.formatDateTime(
       Temporal.dateOfEpochDay(day),
       secondOfDay * Temporal.nanosPerSecond + nanosecond,
       0,

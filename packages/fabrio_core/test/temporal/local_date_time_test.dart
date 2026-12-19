@@ -25,7 +25,7 @@ void main() {
       expect(LocalDateTime.of(value.date, value.time), value);
       expect(LocalDateTime.parse('2026-10-31t09:30:00'), value);
       expect(LocalDateTime.parse('2026-10-31T09:30'), value);
-      for (final text in ['0000-01-01T00:00:00', '9999-12-31T23:59:59.999999999', '2024-02-29T12:00:00.5']) {
+      for (final text in ['0001-01-01T00:00:00', '9999-12-31T23:59:59.999999999', '2024-02-29T12:00:00.5']) {
         expect('${LocalDateTime.parse(text)}', text);
       }
     });
@@ -70,6 +70,11 @@ void main() {
         LocalDateTime(2026, 3, 1, 8, 15, 30, 250000000),
       );
       expect(LocalDateTime.fromDateTime(DateTime(2026, 3, 1, 8)), LocalDateTime(2026, 3, 1, 8));
+    });
+
+    test('comes from no DateTime beyond the years 0000..9999', () {
+      expect(() => LocalDateTime.fromDateTime(DateTime.utc(10000)), throwsArgumentError);
+      expect(() => LocalDateTime.fromDateTime(DateTime.utc(-1, 12, 31)), throwsArgumentError);
     });
   });
 }

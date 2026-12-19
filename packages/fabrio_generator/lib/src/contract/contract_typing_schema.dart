@@ -14,13 +14,17 @@ import 'package:rialto_generator/rialto_generator.dart';
 import 'contract_typing.dart';
 
 /// What the entries of `mappings` say of one schema of an OpenAPI source: the contract type or shape it maps with,
-/// and the contract property of each of its properties that they rename. See [ContractTyping].
+/// the contract property of each of its properties that they rename, and which of them a converter or authored code
+/// maps. See [ContractTyping].
 final class ContractTypingSchema {
   /// The contract type or shape that the first entry of the schema maps it with.
   final String target;
 
   /// The contract property of each property that the entries rename, by the name of the property.
   final Map<String, String> _renamed = {};
+
+  /// The contract properties that a converter or authored code maps (M3.7, M2.5): their wire type is not theirs.
+  final Set<String> _converted = {};
 
   ContractTypingSchema(
     this.target,
@@ -47,6 +51,10 @@ final class ContractTypingSchema {
   /// The contract property that the property [wire] of the schema maps with.
   String contractProperty(String wire) => _renamed[wire] ?? wire;
 
+  /// Whether a converter or authored code maps the property [wire] of the schema, rather than it being the contract
+  /// property as it is: the wire then has a type of its own, which the contract type does not make more precise.
+  bool isConverted(String wire) => _converted.contains(contractProperty(wire));
+
   /// The contract property that the property [wire] of the schema maps with, resolved in [types]; null when the
   /// contract type has no such property.
   ContractTypesPath? resolve(ContractTypes types, String wire) => types.resolvePath(target, contractProperty(wire));
@@ -70,8 +78,16 @@ final class ContractTypingSchema {
     }
 
     for (final MapEntry(key: name, value: property) in mapping.properties.entries) {
-      if (property.source case MappingSourcePath(:final path)) {
+      final path = switch (property.source) {
+        MappingSourcePath(:final path) => path,
+        _ => null,
+      };
+      if (path != null) {
         _renamed.addAll(schemaIsSource ? {path: name} : {name: path});
+      }
+
+      if (property.converter != null || property.custom) {
+        _converted.add(schemaIsSource ? name : path ?? name);
       }
     }
   }

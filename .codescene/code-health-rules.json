@@ -106,7 +106,14 @@
           "name": "Primitive Obsession",
           "weight": 0
         }
-      ]
+      ],
+      "thresholds": [
+        {
+          "name": "function_max_arguments",
+          "value": 7
+        }
+      ],
+      "thresholds_doc": "LocalDateTime(year, month, day, [hour, minute, second, nanosecond]) has the form of the constructor of DateTime, deliberately."
     }
   ]
 }

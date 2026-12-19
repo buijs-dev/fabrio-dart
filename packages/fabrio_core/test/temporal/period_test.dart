@@ -90,5 +90,12 @@ void main() {
         expect(() => Period.parse(text), failsWith(text), reason: text);
       }
     });
+
+    test('reads a negative period whose other parts are zero without -0, also on the web', () {
+      final period = Period.parse('-P1Y');
+      expect([period.months.isNegative, period.days.isNegative], [false, false]);
+      expect(Period.parse('P-0D').days.isNegative, isFalse);
+      expect(Period.parse('P-1M').hashCode, Period(months: -1).hashCode);
+    });
   });
 }

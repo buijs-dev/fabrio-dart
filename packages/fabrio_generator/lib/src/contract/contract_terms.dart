@@ -45,7 +45,7 @@ abstract final class ContractScalar {
   static const decimal = 'decimal';
   static const float64 = 'float64';
   static const date = 'date';
-  static const time = 'time';
+  static const localTime = 'localTime';
   static const instant = 'instant';
   static const offsetDateTime = 'offsetDateTime';
   static const zonedDateTime = 'zonedDateTime';
@@ -121,7 +121,9 @@ abstract final class OpenApiValue {
   static const uuid = 'uuid';
   static const date = 'date';
   static const time = 'time';
+  static const timeLocal = 'time-local';
   static const dateTime = 'date-time';
+  static const dateTimeLocal = 'date-time-local';
   static const duration = 'duration';
   static const email = 'email';
   static const uri = 'uri';

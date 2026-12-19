@@ -39,6 +39,22 @@ final class SchemaReader {
     OpenApiValue.boolean,
   };
 
+  /// The keywords that decide the type of a schema, rather than describe or bound it.
+  static const _typeKeys = [
+    OpenApiKey.ref,
+    OpenApiKey.type,
+    OpenApiKey.nullable,
+    OpenApiKey.format,
+    OpenApiKey.enumValues,
+    OpenApiKey.properties,
+    OpenApiKey.items,
+    OpenApiKey.additionalProperties,
+    OpenApiKey.allOf,
+    OpenApiKey.oneOf,
+    OpenApiKey.anyOf,
+    OpenApiKey.discriminator,
+  ];
+
   /// The kind of each contract scalar that decides it, where OpenAPI may say less.
   static const _contractKinds = {
     ContractScalar.int32: TypeScalarKind.int32,
@@ -46,7 +62,7 @@ final class SchemaReader {
     ContractScalar.decimal: TypeScalarKind.decimal,
     ContractScalar.float64: TypeScalarKind.float64,
     ContractScalar.date: TypeScalarKind.date,
-    ContractScalar.time: TypeScalarKind.time,
+    ContractScalar.localTime: TypeScalarKind.localTime,
     ContractScalar.instant: TypeScalarKind.dateTime,
     ContractScalar.offsetDateTime: TypeScalarKind.offsetDateTime,
     ContractScalar.zonedDateTime: TypeScalarKind.zonedDateTime,
@@ -237,13 +253,14 @@ final class SchemaReader {
     required bool component,
     required String? description,
   }) {
-    final collected = <String, _Node>{};
+    final collected = <String, List<_Node>>{};
     final required = <String>{};
     _collect((node: node, pointer: pointer), collected, required, {});
 
     final properties = <PropertyIR>[];
     final used = <String>{};
-    for (final MapEntry(key: wire, :value) in collected.entries) {
+    for (final MapEntry(key: wire, value: declarations) in collected.entries) {
+      final value = _merged(declarations);
       final typed = _type(
         value,
         '$base${DartNaming.pascal(wire)}',
@@ -280,8 +297,9 @@ final class SchemaReader {
   }
 
   /// Gathers the `properties` and `required` of [schema] and of the parts of its `allOf`, also those a `$ref` points
-  /// at, into one list; a part that [visited] already holds is gathered once.
-  void _collect(_Node schema, Map<String, _Node> properties, Set<String> required, Set<String> visited) {
+  /// at, into one list, with each declaration of a property in order; a part that [visited] already holds is gathered
+  /// once.
+  void _collect(_Node schema, Map<String, List<_Node>> properties, Set<String> required, Set<String> visited) {
     if (schema.node[OpenApiKey.ref] case final String ref) {
       final target = _resolve(ref, schema.pointer);
       if (target != null && visited.add(target.pointer)) {
@@ -303,13 +321,171 @@ final class SchemaReader {
     }
 
     for (final MapEntry(:key, :value) in _map(schema.node[OpenApiKey.properties]).entries) {
-      properties[key] = (node: _map(value), pointer: '${schema.pointer}/${OpenApiKey.properties}/${_escape(key)}');
+      (properties[key] ??= []).add((
+        node: _map(value),
+        pointer: '${schema.pointer}/${OpenApiKey.properties}/${_escape(key)}',
+      ));
     }
 
     if (schema.node[OpenApiKey.required] case final List<Object?> names) {
       required.addAll(names.map((name) => '$name'));
     }
   }
+
+  /// One property that several parts of an `allOf` declare: a later part may add to what an earlier one says, such
+  /// as a description or a bound, but it may not change its type or loosen a bound: the stricter bound of the parts
+  /// holds (M2.8), and two different patterns or types fail.
+  _Node _merged(List<_Node> declarations) {
+    if (declarations case [final single]) {
+      return single;
+    }
+
+    final typing = declarations.firstWhere(_hasType, orElse: () => declarations.last);
+    final merged = <String, Object?>{};
+    String? patternPointer;
+    for (final declaration in declarations) {
+      if (_hasType(declaration) && !identical(declaration, typing) && !_sameType(declaration.node, typing.node)) {
+        problems.error(
+          message: 'the parts of allOf give this property another type than ${typing.pointer} does',
+          source: source,
+          pointer: declaration.pointer,
+          hint: 'declare its type in one part, and only a description or bounds in the others',
+        );
+        continue;
+      }
+
+      patternPointer = _mergeDeclaration(merged, declaration, patternPointer);
+    }
+
+    // At the declaration with the type, which a problem of the type points at.
+    return (node: merged, pointer: typing.pointer);
+  }
+
+  /// Merges [declaration] into [merged], keeping the stricter bound of both and reporting a second, different pattern.
+  String? _mergeDeclaration(Map<String, Object?> merged, _Node declaration, String? patternPointer) {
+    final node = declaration.node;
+    final minLength = _maxInt(_int(merged, OpenApiKey.minLength), _int(node, OpenApiKey.minLength));
+    final maxLength = _minInt(_int(merged, OpenApiKey.maxLength), _int(node, OpenApiKey.maxLength));
+    final minItems = _maxInt(_int(merged, OpenApiKey.minItems), _int(node, OpenApiKey.minItems));
+    final maxItems = _minInt(_int(merged, OpenApiKey.maxItems), _int(node, OpenApiKey.maxItems));
+    final lower = _strictestLower(
+      _bound(merged, OpenApiKey.minimum, OpenApiKey.exclusiveMinimum),
+      _bound(node, OpenApiKey.minimum, OpenApiKey.exclusiveMinimum),
+    );
+    final upper = _strictestUpper(
+      _bound(merged, OpenApiKey.maximum, OpenApiKey.exclusiveMaximum),
+      _bound(node, OpenApiKey.maximum, OpenApiKey.exclusiveMaximum),
+    );
+    final existingPattern = _string(merged, OpenApiKey.pattern);
+    final nextPattern = _string(node, OpenApiKey.pattern);
+
+    merged.addAll(node);
+    if (minLength != null) {
+      merged[OpenApiKey.minLength] = minLength;
+    }
+
+    if (maxLength != null) {
+      merged[OpenApiKey.maxLength] = maxLength;
+    }
+
+    if (minItems != null) {
+      merged[OpenApiKey.minItems] = minItems;
+    }
+
+    if (maxItems != null) {
+      merged[OpenApiKey.maxItems] = maxItems;
+    }
+
+    _putBound(merged, OpenApiKey.minimum, OpenApiKey.exclusiveMinimum, lower);
+    _putBound(merged, OpenApiKey.maximum, OpenApiKey.exclusiveMaximum, upper);
+    return _mergePattern(merged, existingPattern, nextPattern, declaration.pointer, patternPointer);
+  }
+
+  String? _mergePattern(
+    Map<String, Object?> merged,
+    String? existing,
+    String? next,
+    String pointer,
+    String? existingPointer,
+  ) {
+    if (existing != null && next != null && existing != next) {
+      problems.error(
+        message: 'the parts of allOf give this property another pattern than $existingPointer does',
+        source: source,
+        pointer: pointer,
+        hint: 'combine the patterns into one regular expression',
+      );
+      merged[OpenApiKey.pattern] = existing;
+      return existingPointer;
+    }
+
+    if (existing == null && next != null) {
+      return pointer;
+    }
+
+    if (existing != null) {
+      merged[OpenApiKey.pattern] = existing;
+    }
+
+    return existingPointer;
+  }
+
+  static int? _maxInt(int? a, int? b) => switch ((a, b)) {
+    (final x?, final y?) => x >= y ? x : y,
+    _ => a ?? b,
+  };
+
+  static int? _minInt(int? a, int? b) => switch ((a, b)) {
+    (final x?, final y?) => x <= y ? x : y,
+    _ => a ?? b,
+  };
+
+  static (num?, bool) _strictestLower((num?, bool) a, (num?, bool) b) => switch ((a.$1, b.$1)) {
+    (null, null) => (null, a.$2 || b.$2),
+    (final x?, null) => (x, a.$2 || b.$2),
+    (null, final y?) => (y, a.$2 || b.$2),
+    (final x?, final y?) when x > y => (x, a.$2),
+    (final x?, final y?) when y > x => (y, b.$2),
+    (final x?, _) => (x, a.$2 || b.$2),
+  };
+
+  static (num?, bool) _strictestUpper((num?, bool) a, (num?, bool) b) => switch ((a.$1, b.$1)) {
+    (null, null) => (null, a.$2 || b.$2),
+    (final x?, null) => (x, a.$2 || b.$2),
+    (null, final y?) => (y, a.$2 || b.$2),
+    (final x?, final y?) when x < y => (x, a.$2),
+    (final x?, final y?) when y < x => (y, b.$2),
+    (final x?, _) => (x, a.$2 || b.$2),
+  };
+
+  static void _putBound(Map<String, Object?> merged, String key, String exclusiveKey, (num?, bool) bound) {
+    merged
+      ..remove(key)
+      ..remove(exclusiveKey);
+    switch (bound) {
+      case (final value?, true):
+        merged[exclusiveKey] = value;
+      case (final value?, false):
+        merged[key] = value;
+      case (null, true):
+        merged[exclusiveKey] = true;
+      case (null, false):
+        break;
+    }
+  }
+
+  static bool _hasType(_Node declaration) => _typeKeys.any(declaration.node.containsKey);
+
+  static bool _sameType(Map<String, Object?> a, Map<String, Object?> b) =>
+      _typeKeys.every((key) => _equalJson(a[key], b[key]));
+
+  static bool _equalJson(Object? a, Object? b) => switch ((a, b)) {
+    (final List<Object?> x, final List<Object?> y) =>
+      x.length == y.length && [for (var i = 0; i < x.length; i++) i].every((i) => _equalJson(x[i], y[i])),
+    (final Map<Object?, Object?> x, final Map<Object?, Object?> y) =>
+      x.length == y.length && x.keys.every((key) => y.containsKey(key) && _equalJson(x[key], y[key])),
+    _ => a == b,
+  };
 
   SchemaEnumIR _enum(
     Map<String, Object?> node,
@@ -571,7 +747,7 @@ final class SchemaReader {
       final List<Object?> types => types,
       _ => const <Object?>[],
     };
-    final nullable = node[OpenApiKey.nullable] == true || types.contains(OpenApiValue.nullType);
+    final nullable = _nullable(node);
     final named = types.where((type) => type != OpenApiValue.nullType).toList();
     final typed = _Typed.of(
       nullable: nullable,
@@ -608,11 +784,14 @@ final class SchemaReader {
     final key = _componentKey(target.pointer);
     if (key != null && _isNamed(target.node)) {
       _component(key);
+      // The model is not nullable, nor only in a request or a response: the schema it is made of may be, and so is
+      // each property that refers to it.
       return _Typed(
         TypeRefIR(key),
+        nullable: _nullable(target.node),
         description: description ?? _string(target.node, OpenApiKey.description),
-        readOnly: _readOnly(schema.node),
-        writeOnly: _writeOnly(schema.node),
+        readOnly: _readOnly(schema.node) || _readOnly(target.node),
+        writeOnly: _writeOnly(schema.node) || _writeOnly(target.node),
       );
     }
 
@@ -802,10 +981,19 @@ final class SchemaReader {
       return typed(const TypeScalarIR(TypeScalarKind.json));
     }
 
+    _checkLocal(declared, format, schema.pointer);
     final kind = _contractKinds[declared?.name] ?? _kind(type, format);
     final exact = kind == TypeScalarKind.int64 || kind == TypeScalarKind.decimal;
-    final scalar = typed(TypeScalarIR(kind, string: exact && type == OpenApiValue.string));
-    final (precision, scale) = (declared?.precision, declared?.scale);
+    final (precision, scale) = kind == TypeScalarKind.decimal ? (declared?.precision, declared?.scale) : (null, null);
+    final scalar = typed(
+      TypeScalarIR(
+        kind,
+        string: exact && type == OpenApiValue.string,
+        precision: precision,
+        scale: scale,
+        secret: kind == TypeScalarKind.string && format == OpenApiValue.password,
+      ),
+    );
     if (precision == null || scale == null) {
       return scalar;
     }
@@ -830,6 +1018,28 @@ final class SchemaReader {
     );
   }
 
+  /// A `localTime` or a `localDateTime` of the contract has no offset, and `format: time` and `format: date-time`
+  /// always have one: no value is both (M3.13). Their formats are those of the OpenAPI registry without the offset.
+  void _checkLocal(TypeExpressionScalar? declared, String? format, String pointer) {
+    final (example, offsetFormat, localFormat) = switch (declared?.name) {
+      ContractScalar.localTime => ('09:30:00', OpenApiValue.time, OpenApiValue.timeLocal),
+      ContractScalar.localDateTime => ('2026-10-31T09:30:00', OpenApiValue.dateTime, OpenApiValue.dateTimeLocal),
+      _ => (null, null, null),
+    };
+    if (example == null || format != offsetFormat) {
+      return;
+    }
+
+    problems.error(
+      message:
+          'the contract type ${declared!.name} has no offset, such as $example, but format: $offsetFormat always has '
+          'one, such as $example+01:00 (M3.13)',
+      source: source,
+      pointer: pointer,
+      hint: 'use format: $localFormat, the format of the OpenAPI registry without an offset',
+    );
+  }
+
   static bool _isBinary(String? format, TypeExpressionScalar? declared) =>
       format == OpenApiValue.binary || declared?.name == ContractScalar.binary;
 
@@ -843,8 +1053,9 @@ final class SchemaReader {
     (OpenApiValue.boolean, _) => TypeScalarKind.boolean,
     (_, OpenApiValue.uuid) => TypeScalarKind.uuid,
     (_, OpenApiValue.date) => TypeScalarKind.date,
-    (_, OpenApiValue.time) => TypeScalarKind.time,
+    (_, OpenApiValue.timeLocal) => TypeScalarKind.localTime,
     (_, OpenApiValue.dateTime) => TypeScalarKind.dateTime,
+    (_, OpenApiValue.dateTimeLocal) => TypeScalarKind.localDateTime,
     (_, OpenApiValue.duration) => TypeScalarKind.duration,
     (_, OpenApiValue.email) => TypeScalarKind.email,
     (_, OpenApiValue.uri || OpenApiValue.uriReference) => TypeScalarKind.uri,
@@ -957,6 +1168,14 @@ final class SchemaReader {
     final String text => text,
     _ => null,
   };
+
+  /// OpenAPI 3.0 says `nullable: true`, 3.1 `type: [x, 'null']`; both mean the same.
+  static bool _nullable(Map<String, Object?> node) =>
+      node[OpenApiKey.nullable] == true ||
+      switch (node[OpenApiKey.type]) {
+        final List<Object?> types => types.contains(OpenApiValue.nullType),
+        final type => type == OpenApiValue.nullType,
+      };
 
   static bool _readOnly(Map<String, Object?> node) => node[OpenApiKey.readOnly] == true;
 

@@ -23,10 +23,10 @@ components:
         fragile: {type: boolean}
         sentOn: {type: string, format: date}
         sentAt: {type: string, format: date-time}
-        opensAt: {type: string, format: time}
+        opensAt: {type: string, format: time-local}
         startsAt: {type: string, format: date-time}
         meetsAt: {type: string}
-        localAt: {type: string}
+        localAt: {type: string, format: date-time-local}
         term: {type: string, format: duration}
         lead: {type: string, format: duration}
         contact: {type: string, format: email}
@@ -67,6 +67,8 @@ components:
         labels: {type: object, additionalProperties: {type: string}}
         event: {$ref: '#/components/schemas/Event'}
         floor: {type: integer, format: int32, exclusiveMinimum: true}
+        credentials: {$ref: '#/components/schemas/Credentials'}
+        weights: {type: array, items: {type: number}}
     Event:
       type: object
       required: [payload]
@@ -74,6 +76,17 @@ components:
         payload: {}
         extra: {}
         "two\nlines": {type: string}
+    Credentials:
+      type: object
+      required: [password, other, identical, format]
+      properties:
+        password: {type: string, format: password, writeOnly: true}
+        hint: {type: string, format: password}
+        other: {type: string}
+        identical: {type: string}
+        format: {$ref: '#/components/schemas/Format'}
+        pins: {type: array, items: {type: string, format: password}}
+    Format: {type: string, enum: [json, text]}
     ParcelId: {type: string, format: uuid}
     Code: {type: string, minLength: 2, maxLength: 8}
     Line:

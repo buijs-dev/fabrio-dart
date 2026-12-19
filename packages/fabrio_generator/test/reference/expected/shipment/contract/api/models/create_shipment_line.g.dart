@@ -19,11 +19,11 @@ final class CreateShipmentLine {
 
   final int quantity;
 
-  static Map<String, Object?> encode(CreateShipmentLine v) => {'quantity': v.quantity};
+  static Map<String, Object?> encode(CreateShipmentLine v) => {'quantity': Json.checkInt32(v.quantity, 'quantity')};
 
   static CreateShipmentLine decode(Object? json) {
     final j = Json.object(json);
-    return CreateShipmentLine(quantity: Json.nested(j, 'quantity', Json.integerValue));
+    return CreateShipmentLine(quantity: Json.nested(j, 'quantity', Json.int32Value));
   }
 
   @override

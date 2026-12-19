@@ -19,11 +19,13 @@ final class CreateShipmentPackage {
 
   final Decimal weightKg;
 
-  static Map<String, Object?> encode(CreateShipmentPackage v) => {'weightKg': v.weightKg.toNum()};
+  static Map<String, Object?> encode(CreateShipmentPackage v) => {
+    'weightKg': Json.checkDecimal(v.weightKg, 8, 3, 'weightKg').toNum(),
+  };
 
   static CreateShipmentPackage decode(Object? json) {
     final j = Json.object(json);
-    return CreateShipmentPackage(weightKg: Json.nested(j, 'weightKg', Json.decimalValue));
+    return CreateShipmentPackage(weightKg: Json.nested(j, 'weightKg', Json.decimalOf(8, 3)));
   }
 
   @override

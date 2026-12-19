@@ -11,6 +11,9 @@
 
 import 'package:meta/meta.dart';
 
+import 'temporal_amount_reader.dart';
+import 'temporal_writer.dart';
+
 /// An exact amount of time, the Dart type of the contract scalar `duration`: `P1DT2H30M`, an ISO 8601 duration of
 /// days, hours, minutes and seconds only, a day being 86 400 s (K2.5), to the nanosecond (K2.14).
 ///
@@ -24,15 +27,12 @@ final class IsoDuration implements Comparable<IsoDuration> {
   static const _nanosPerSecond = 1000000000;
   static const _maxSeconds = 9223372036;
   static const _maxNanosecond = 854775807;
+  static const _secondsPerDay = 86400;
 
   // ASCII code units used during parsing.
-  static const _hyphen = 0x2D; // '-'
-  static const _dot = 0x2E; // '.'
-  static const _zero = 0x30; // '0'
   static const _upperD = 0x44; // 'D'
   static const _upperH = 0x48; // 'H'
   static const _upperM = 0x4D; // 'M'
-  static const _upperP = 0x50; // 'P'
   static const _upperS = 0x53; // 'S'
   static const _upperT = 0x54; // 'T'
 
@@ -60,15 +60,12 @@ final class IsoDuration implements Comparable<IsoDuration> {
     }
 
     final carry = nanosecond ~/ _nanosPerSecond;
-    var whole = seconds + carry;
-    var nanos = nanosecond - carry * _nanosPerSecond;
-    if (whole > 0 && nanos < 0) {
-      whole--;
-      nanos += _nanosPerSecond;
-    } else if (whole < 0 && nanos > 0) {
-      whole++;
-      nanos -= _nanosPerSecond;
-    }
+    final sum = seconds + carry;
+    final rest = nanosecond - carry * _nanosPerSecond;
+    // Of opposite signs, one second moves to the nanoseconds, so that both have the sign of the seconds.
+    final borrow = sum.sign * rest.sign < 0 ? sum.sign : 0;
+    final whole = sum - borrow;
+    final nanos = rest + borrow * _nanosPerSecond;
 
     if (!_fits(whole.abs(), nanos.abs())) {
       throw ArgumentError('Beyond ±9223372036.854775807 s: ${whole}s ${nanos}ns');
@@ -77,7 +74,8 @@ final class IsoDuration implements Comparable<IsoDuration> {
     return IsoDuration._(whole, nanos);
   }
 
-  /// The amount of [duration], to the microsecond.
+  /// The amount of [duration], to the microsecond. Throws an [ArgumentError] beyond ±9 223 372 036.854775807 s, some
+  /// 106 751 days, which a [Duration] can be.
   factory IsoDuration.fromDuration(Duration duration) {
     final micros = duration.inMicroseconds;
     final seconds = micros ~/ Duration.microsecondsPerSecond;
@@ -88,112 +86,17 @@ final class IsoDuration implements Comparable<IsoDuration> {
   /// digits; with `-` in front of the whole, or of each part instead (K2.13). Null for other text, also for parts of
   /// both signs, years, months and weeks (K2.5), and an amount beyond ±9 223 372 036.854775807 s (K2.14).
   static IsoDuration? tryParse(String source) {
-    final length = source.length;
-    var i = 0;
-    final negative = length > 0 && source.codeUnitAt(0) == _hyphen;
-    if (negative) {
-      i++;
-    }
-
-    if (i >= length || source.codeUnitAt(i) != _upperP) {
+    final reader = TemporalAmountReader.start(source, _maxSeconds);
+    final days = reader.take(_upperD);
+    final time = reader.skip(_upperT) ? _readTime(reader) : 0;
+    // Each number is at most 9 223 372 036, so the sum stays far below 2^53, also on the web.
+    final total = days * _secondsPerDay + time;
+    final nanos = reader.nanosecond;
+    if (!reader.finish() || !_fits(total, nanos)) {
       return null;
     }
 
-    i++;
-    var total = 0;
-    var nanos = 0;
-    // The designators seen so far, 1 for D, 2 for T, 3 for H, 4 for M, 5 for S: each comes once, in this order.
-    var last = 0;
-    var parts = 0;
-    // Whether a part has a `-`: then each has one, and the whole none.
-    bool? partsNegative;
-    while (i < length) {
-      if (source.codeUnitAt(i) == _upperT) {
-        if (last >= 2) {
-          return null;
-        }
-
-        last = 2;
-        i++;
-        continue;
-      }
-
-      final minus = source.codeUnitAt(i) == _hyphen;
-      if (minus) {
-        i++;
-      }
-
-      if ((minus && negative) || (partsNegative != null && partsNegative != minus)) {
-        return null;
-      }
-
-      partsNegative = minus;
-      final start = i;
-      var value = 0;
-      while (i < length && _digit(source.codeUnitAt(i)) >= 0) {
-        value = value * 10 + _digit(source.codeUnitAt(i));
-        if (value > _maxSeconds) {
-          return null;
-        }
-
-        i++;
-      }
-
-      if (i == start || i == length) {
-        return null;
-      }
-
-      var fraction = -1;
-      if (source.codeUnitAt(i) == _dot) {
-        final point = i++;
-        fraction = 0;
-        var scale = _nanosPerSecond;
-        while (i < length && _digit(source.codeUnitAt(i)) >= 0) {
-          if (i - point > 9) {
-            return null;
-          }
-
-          scale ~/= 10;
-          fraction += _digit(source.codeUnitAt(i)) * scale;
-          i++;
-        }
-
-        if (i == point + 1 || i == length) {
-          return null;
-        }
-      }
-
-      final (rank, unit) = switch (source.codeUnitAt(i)) {
-        _upperD when last < 2 => (1, 86400),
-        _upperH when last == 2 => (3, 3600),
-        _upperM when last >= 2 => (4, 60),
-        _upperS when last >= 2 => (5, 1),
-        _ => (0, 0),
-      };
-      if (rank <= last || (fraction >= 0 && rank != 5)) {
-        return null;
-      }
-
-      last = rank;
-      parts++;
-      if (value > (_maxSeconds - total) ~/ unit) {
-        return null;
-      }
-
-      total += value * unit;
-      if (fraction > 0) {
-        nanos = fraction;
-      }
-
-      i++;
-    }
-
-    // A T is followed by a part.
-    if (parts == 0 || last == 2 || !_fits(total, nanos)) {
-      return null;
-    }
-
-    return negative || partsNegative == true ? IsoDuration._(-total, -nanos) : IsoDuration._(total, nanos);
+    return IsoDuration._(reader.signed(total), reader.signed(nanos));
   }
 
   /// Throws a [FormatException] for text that [tryParse] does not read.
@@ -214,73 +117,17 @@ final class IsoDuration implements Comparable<IsoDuration> {
   bool operator ==(Object other) => other is IsoDuration && other.seconds == seconds && other.nanosecond == nanosecond;
 
   @override
-  int get hashCode => seconds.hashCode ^ nanosecond;
+  int get hashCode => Object.hash(seconds, nanosecond);
 
   /// `PnDTnHnMnS` without the parts that are zero, the fraction without trailing zeros, `PT0S` for zero, and a
   /// negative amount as `-P…` (K2.13).
   @override
-  String toString() {
-    final whole = seconds.abs();
-    final nanos = nanosecond.abs();
-    final days = whole ~/ 86400;
-    final hours = whole ~/ 3600 % 24;
-    final minutes = whole ~/ 60 % 60;
-    final rest = whole % 60;
-    final buffer = StringBuffer(isNegative ? '-P' : 'P');
-    if (days > 0) {
-      buffer
-        ..write(days)
-        ..write('D');
-    }
+  String toString() => TemporalWriter.formatDuration(seconds.abs(), nanosecond.abs(), isNegative);
 
-    if (hours == 0 && minutes == 0 && rest == 0 && nanos == 0) {
-      if (days == 0) {
-        buffer.write('T0S');
-      }
-
-      return buffer.toString();
-    }
-
-    buffer.write('T');
-    if (hours > 0) {
-      buffer
-        ..write(hours)
-        ..write('H');
-    }
-
-    if (minutes > 0) {
-      buffer
-        ..write(minutes)
-        ..write('M');
-    }
-
-    if (rest > 0 || nanos > 0) {
-      buffer.write(rest);
-      if (nanos > 0) {
-        var digits = nanos.toString().padLeft(9, '0');
-        var end = digits.length;
-        while (digits.codeUnitAt(end - 1) == _zero) {
-          end--;
-        }
-
-        digits = digits.substring(0, end);
-        buffer
-          ..write('.')
-          ..write(digits);
-      }
-
-      buffer.write('S');
-    }
-
-    return buffer.toString();
-  }
+  /// The seconds of the hours, minutes and seconds after the `T`.
+  static int _readTime(TemporalAmountReader reader) =>
+      reader.take(_upperH) * 3600 + reader.take(_upperM) * 60 + reader.takeFractional(_upperS);
 
   static bool _fits(int seconds, int nanos) =>
       seconds < _maxSeconds || (seconds == _maxSeconds && nanos <= _maxNanosecond);
-
-  @pragma('vm:prefer-inline')
-  static int _digit(int codeUnit) {
-    final value = codeUnit - _zero;
-    return value >= 0 && value <= 9 ? value : -1;
-  }
 }

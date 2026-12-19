@@ -33,9 +33,11 @@ void main() {
         '2026-10-31T09:30:00+01:00[+01:00]',
         '2026-10-31T09:30:00+01:00[.a]',
         '2026-10-31T09:30:00Z[GMT+0]',
-        '1930-05-01T12:00:00+00:19:32[Europe/Amsterdam]',
-        '1930-05-01T12:00:00+00:19:32[+00:19:32]',
         '2026-10-31T09:30:00Z[+00:00]',
+        '2026-10-31T09:30:00+14:00[Pacific/Kiritimati]',
+        // RFC 9557 sets no length of a part: whether the name exists is for the server (K2.15).
+        '2026-10-31T09:30:00+01:00[Abcdefghijklmnopqrstu/Vwxyz]',
+        '0001-01-01T00:00:00-01:00[-01:00]',
       ]) {
         expect('${ZonedDateTime.parse(text)}', text);
       }
@@ -50,7 +52,6 @@ void main() {
         ('2026-10-31T09:30:00+01:00[UTC+01:00]', '2026-10-31T09:30:00+01:00[+01:00]'),
         ('2026-10-31T09:30:00+01:00[GMT+01:00]', '2026-10-31T09:30:00+01:00[+01:00]'),
         ('2026-10-31T09:30:00+01:00[UT+01:00]', '2026-10-31T09:30:00+01:00[+01:00]'),
-        ('2026-10-31T09:30:00+01:00[+01:00:00]', '2026-10-31T09:30:00+01:00[+01:00]'),
         ('2026-10-31T08:30:00Z[UTC+00:00]', '2026-10-31T08:30:00Z[+00:00]'),
         ('2026-10-31T09:30:00+01:00[!Europe/Amsterdam]', '2026-10-31T09:30:00+01:00[Europe/Amsterdam]'),
         ('2026-10-31T09:30:00+01:00[Europe/Amsterdam][u-ca=iso8601]', '2026-10-31T09:30:00+01:00[Europe/Amsterdam]'),
@@ -92,7 +93,10 @@ void main() {
         '2026-10-31T09:30:00+01:00[1Europe]',
         '2026-10-31T09:30:00+01:00[-Europe]',
         '2026-10-31T09:30:00+01:00[Europe Amsterdam]',
-        '2026-10-31T09:30:00+01:00[Abcdefghijklmno]',
+        '2026-10-31T09:30:00+01:00[+01:00:00]',
+        '1930-05-01T12:00:00+00:19:32[Europe/Amsterdam]',
+        '1930-05-01T12:00:00+00:19:32[+00:19:32]',
+        '2026-10-31T09:30:00+14:30[+14:30]',
         '2026-10-31T09:30:00+01:00[.]',
         '2026-10-31T09:30:00+01:00[..]',
         '2026-10-31T09:30:00+01:00[+01]',
@@ -108,8 +112,9 @@ void main() {
       final clock = LocalDateTime(2026, 1, 1);
       expect(() => ZonedDateTime(clock, 3600, 'Europe Amsterdam'), throwsArgumentError);
       expect(() => ZonedDateTime(clock, 3600, '+02:00'), throwsArgumentError);
-      expect(() => ZonedDateTime(clock, 19 * 3600, 'Europe/Amsterdam'), throwsArgumentError);
-      expect(() => ZonedDateTime(clock, -19 * 3600), throwsArgumentError);
+      expect(() => ZonedDateTime(clock, 14 * 3600 + 60, 'Pacific/Kiritimati'), throwsArgumentError);
+      expect(() => ZonedDateTime(clock, -14 * 3600 - 60), throwsArgumentError);
+      expect(() => ZonedDateTime(clock, 1172, 'Europe/Amsterdam'), throwsArgumentError);
       expect(
         ZonedDateTime(clock, 3600, 'Europe/Amsterdam'),
         ZonedDateTime.parse('2026-01-01T00:00:00+01:00[Europe/Amsterdam]'),
@@ -138,6 +143,44 @@ void main() {
       expect(later.compareTo(amsterdam), isPositive);
       expect(amsterdam.toDateTime(), DateTime.utc(2026, 10, 31, 8, 30));
       expect(amsterdam.toInstant(), Instant.parse('2026-10-31T08:30:00Z'));
+    });
+
+    test('reads a fixed zone with suffix tags, and -00:00 without -0 on the web', () {
+      for (final text in [
+        '2026-10-31T09:30:00+01:00[+01:00][u-ca=iso8601]',
+        '2026-10-31T09:30:00+01:00[UTC+01:00][x-note=a]',
+        '2026-10-31T09:30:00+01:00[!+01:00]',
+      ]) {
+        expect('${ZonedDateTime.parse(text)}', '2026-10-31T09:30:00+01:00[+01:00]', reason: text);
+      }
+
+      final minus = ZonedDateTime.parse('2026-10-31T08:30:00-00:00[UTC]');
+      final utc = ZonedDateTime.parse('2026-10-31T08:30:00Z[UTC]');
+      expect(minus.offsetSeconds.isNegative, isFalse);
+      expect([minus.compareTo(utc), utc.compareTo(minus)], [0, 0]);
+    });
+
+    test('rejects suffix tags without a zone before them, which K2.13 does not read', () {
+      for (final text in [
+        '2026-10-31T09:30:00+01:00[u-ca=iso8601]',
+        '2026-10-31T09:30:00+01:00[x-note=a]',
+        '2026-10-31T09:30:00+01:00[+02:00][u-ca=iso8601]',
+      ]) {
+        expect(ZonedDateTime.tryParse(text), isNull, reason: text);
+      }
+    });
+
+    test('is within the years 0001..9999 in UTC too (K2.14)', () {
+      // The clock is within them, the moment in UTC is not.
+      for (final text in ['0001-01-01T00:00:00+14:00[+14:00]', '9999-12-31T23:59:59-14:00[Etc/GMT+14]']) {
+        expect(ZonedDateTime.tryParse(text), isNull, reason: text);
+      }
+
+      expect(() => ZonedDateTime(LocalDateTime(1, 1, 1), 3600, 'Europe/Amsterdam'), throwsArgumentError);
+      expect(
+        ZonedDateTime.parse('9999-12-31T23:59:59+01:00[+01:00]').toInstant(),
+        Instant.parse('9999-12-31T22:59:59Z'),
+      );
     });
   });
 }

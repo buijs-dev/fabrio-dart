@@ -23,13 +23,17 @@ final class Pallet {
 
   final String kind;
 
-  static Map<String, Object?> encode(Pallet v) => {'id': v.id.value, 'capacityKg': v.capacityKg, 'kind': v.kind};
+  static Map<String, Object?> encode(Pallet v) => {
+    'id': v.id.value,
+    'capacityKg': Json.checkInt32(v.capacityKg, 'capacityKg'),
+    'kind': v.kind,
+  };
 
   static Pallet decode(Object? json) {
     final j = Json.object(json);
     return Pallet(
       id: Json.nested(j, 'id', Json.uuidValue),
-      capacityKg: Json.nested(j, 'capacityKg', Json.integerValue),
+      capacityKg: Json.nested(j, 'capacityKg', Json.int32Value),
       kind: Json.nested(j, 'kind', Json.stringValue),
     );
   }
