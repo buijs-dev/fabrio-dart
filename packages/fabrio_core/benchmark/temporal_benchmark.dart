@@ -9,76 +9,21 @@
 // an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
 
-import 'dart:io';
-import 'dart:math';
-
 import 'package:fabrio_core/fabrio_core.dart';
 
-/// The speed of the types of dates and times, and the check that a change did not make them slower.
+import 'src/budget.dart';
+
+/// The speed of the types of dates and times, and the check that a change did not make them slower: see [runBudgets].
 ///
-/// Each case is measured twice on the same text: with the type of `fabrio_core` and with [DateTime] of the SDK, the
-/// yardstick, reading or writing the closest text it has. Their ratio is compared with the budget of the case. A case
-/// over its budget is measured again, twice, and fails only when it is over every time.
-///
-/// `tool/ci.sh` compiles and runs this file, so a case over its budget fails the build. Whoever made it slower then
-/// chooses: make it as fast as it was, or raise the budget of the case here and say in the commit what the change
-/// brings that is worth the time. A budget is the ratio that was measured, with a quarter on top for what differs
-/// between machines and runs; lower it when a change makes a case faster, or the next change can spend the gain
-/// unseen.
-///
-/// The budgets hold for compiled code, as an app runs it: started with `dart run` this only reports.
-void main() {
-  final cases = _cases();
-  final width = cases.map((c) => c.name.length).reduce(max);
-  stdout.writeln('${'case'.padRight(width)}  DateTime  fabrio_core  ratio  budget');
-  final slower = <String>[];
-  for (final c in cases) {
-    var measured = _measure(c);
-    for (var again = 0; again < 2 && measured.ratio > c.budget; again++) {
-      final next = _measure(c);
-      if (next.ratio < measured.ratio) {
-        measured = next;
-      }
-    }
-
-    final over = measured.ratio > c.budget;
-    if (over) {
-      slower.add(c.name);
-    }
-    stdout.writeln(
-      '${c.name.padRight(width)}  '
-      '${'${measured.yardstick.round()} ns'.padLeft(8)}  '
-      '${'${measured.subject.round()} ns'.padLeft(11)}  '
-      '${measured.ratio.toStringAsFixed(2).padLeft(5)}  '
-      '${c.budget.toStringAsFixed(2).padLeft(6)}${over ? '  SLOWER' : ''}',
-    );
-  }
-
-  if (_sink == 0) {
-    throw StateError('Nothing was measured');
-  }
-
-  if (slower.isEmpty) {
-    return;
-  }
-
-  if (!_compiled) {
-    stdout.writeln('Not compiled, so the budgets do not hold: run tool/ci.sh to check them.');
-    return;
-  }
-
-  stderr
-    ..writeln('Slower than its budget: ${slower.join('; ')}.')
-    ..writeln('Make it as fast as it was, or raise its budget in benchmark/temporal_benchmark.dart and say in the')
-    ..writeln('commit what the change brings that is worth the time.');
-  exitCode = 1;
-}
-
-/// Whether this runs as compiled code, which the budgets are for.
-const _compiled = bool.fromEnvironment('dart.vm.product');
-
-/// The calls that answered true: counting them keeps the calls from being compiled away.
-var _sink = 0;
+/// The yardstick is [DateTime] of the SDK, reading or writing the closest text it has. That text is always in UTC or
+/// at an offset: text without one gives a local [DateTime], whose time zone the SDK asks the system for, which takes
+/// many times as long on Linux and Windows as on macOS and would make the yardstick differ by machine.
+void main() => runBudgets(
+  file: 'benchmark/temporal_benchmark.dart',
+  subject: 'fabrio_core',
+  yardstick: 'DateTime',
+  cases: _cases(),
+);
 
 /// The texts that the cases read, four of each.
 const _dates = ['2026-10-31', '1999-02-28', '2024-02-29', '0812-03-04'];
@@ -86,7 +31,7 @@ const _times = ['09:30:00', '23:59:59.999999999', '00:00:00.5', '12:15:30.123'];
 const _offsets = ['+01:00', 'Z', '-05:30', '+13:45'];
 const _zones = ['Europe/Amsterdam', 'UTC', 'Asia/Kolkata', 'Pacific/Chatham'];
 
-List<_Case> _cases() {
+List<BudgetCase> _cases() {
   final local = [for (var i = 0; i < 4; i++) '${_dates[i]}T${_times[i]}'];
   final offset = [for (var i = 0; i < 4; i++) '${local[i]}${_offsets[i]}'];
   return [
@@ -96,180 +41,80 @@ List<_Case> _cases() {
 }
 
 /// The cases that read text: the [local] and [offset] date-times are built from the texts above.
-List<_Case> _readCases(List<String> local, List<String> offset) {
+List<BudgetCase> _readCases(List<String> local, List<String> offset) {
   final zoned = [for (var i = 0; i < 4; i++) '${offset[i]}[${_zones[i]}]'];
-  final midnight = [for (final time in _times) '1970-01-01T$time'];
+  final utcDates = [for (final date in _dates) '${date}T00:00:00Z'];
+  final utcTimes = [for (final time in _times) '1970-01-01T${time}Z'];
+  final utc = [for (final text in local) '${text}Z'];
   return [
-    _Case.read(
+    BudgetCase(
       name: 'read a date',
-      budget: 0.02,
-      texts: _dates,
-      subject: (text) => LocalDate.tryParse(text) != null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
+      budget: 30,
+      subject: _reading(_dates, (text) => LocalDate.tryParse(text) != null),
+      yardstick: _dateTime(utcDates),
     ),
-    _Case.read(
+    BudgetCase(
       name: 'read a time',
-      budget: 0.03,
-      texts: _times,
-      subject: (text) => LocalTime.tryParse(text) != null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
-      yardstickTexts: midnight,
+      budget: 22,
+      subject: _reading(_times, (text) => LocalTime.tryParse(text) != null),
+      yardstick: _dateTime(utcTimes),
     ),
-    _Case.read(
+    BudgetCase(
       name: 'read a local date-time',
-      budget: 0.03,
-      texts: local,
-      subject: (text) => LocalDateTime.tryParse(text) != null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
+      budget: 15,
+      subject: _reading(local, (text) => LocalDateTime.tryParse(text) != null),
+      yardstick: _dateTime(utc),
     ),
-    _Case.read(
+    BudgetCase(
       name: 'read an offset date-time',
-      budget: 0.06,
-      texts: offset,
-      subject: (text) => OffsetDateTime.tryParse(text) != null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
+      budget: 11,
+      subject: _reading(offset, (text) => OffsetDateTime.tryParse(text) != null),
+      yardstick: _dateTime(offset),
     ),
-    _Case.read(
+    BudgetCase(
       name: 'read a zoned date-time',
-      budget: 0.10,
-      texts: zoned,
-      subject: (text) => ZonedDateTime.tryParse(text) != null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
-      yardstickTexts: offset,
+      budget: 6,
+      subject: _reading(zoned, (text) => ZonedDateTime.tryParse(text) != null),
+      yardstick: _dateTime(offset),
     ),
-    _Case.read(
+    BudgetCase(
       name: 'read a period',
-      budget: 0.03,
-      texts: const ['P1Y2M10D', 'P3M', '-P1Y', 'P-1Y-2M-3D'],
-      subject: (text) => Period.tryParse(text) != null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
-      yardstickTexts: _dates,
+      budget: 27,
+      subject: _reading(const ['P1Y2M10D', 'P3M', '-P1Y', 'P-1Y-2M-3D'], (text) => Period.tryParse(text) != null),
+      yardstick: _dateTime(utcDates),
     ),
-    _Case.read(
+    BudgetCase(
       name: 'reject a date-time that is no offset date-time',
-      budget: 0.02,
-      texts: local,
-      subject: (text) => OffsetDateTime.tryParse(text) == null,
-      yardstick: (text) => DateTime.tryParse(text) != null,
+      budget: 36,
+      subject: _reading(local, (text) => OffsetDateTime.tryParse(text) == null),
+      yardstick: _dateTime(utc),
     ),
   ];
 }
 
 /// The cases that write or compare the values of the [offset] date-times.
-List<_Case> _valueCases(List<String> offset) {
+List<BudgetCase> _valueCases(List<String> offset) {
   final parsedOffsets = [for (final text in offset) OffsetDateTime.parse(text)];
   final parsedDateTimes = [for (final text in offset) DateTime.parse(text)];
   return [
-    _Case.of(
+    BudgetCase(
       name: 'write an offset date-time',
-      budget: 0.17,
-      values: parsedOffsets,
-      subject: (value) => value.toString().isNotEmpty,
-      yardstick: parsedDateTimes,
-      measure: (value) => value.toIso8601String().isNotEmpty,
+      budget: 3.7,
+      subject: (i) => parsedOffsets[i & 3].toString().isNotEmpty,
+      yardstick: (i) => parsedDateTimes[i & 3].toIso8601String().isNotEmpty,
     ),
-    _Case.of(
+    BudgetCase(
       name: 'compare offset date-times',
-      budget: 2.35,
-      values: parsedOffsets,
-      subject: (value) => value.compareTo(parsedOffsets[0]) <= 0,
-      yardstick: parsedDateTimes,
-      measure: (value) => value.compareTo(parsedDateTimes[0]) <= 0,
+      budget: 0.33,
+      subject: (i) => parsedOffsets[i & 3].compareTo(parsedOffsets[0]) <= 0,
+      yardstick: (i) => parsedDateTimes[i & 3].compareTo(parsedDateTimes[0]) <= 0,
     ),
   ];
 }
 
-/// The fastest of six times of each, taken in turns so that what the machine does besides weighs on both alike.
-_Measured _measure(_Case c) {
-  var subject = double.infinity;
-  var yardstick = double.infinity;
-  for (var round = 0; round < 6; round++) {
-    yardstick = min(yardstick, _nanoseconds(c.yardstick));
-    subject = min(subject, _nanoseconds(c.subject));
-  }
+/// Reads the next of the four [texts] with [read].
+bool Function(int i) _reading(List<String> texts, bool Function(String text) read) =>
+    (i) => read(texts[i & 3]);
 
-  return _Measured(
-    subject: subject,
-    yardstick: yardstick,
-  );
-}
-
-/// The time of one call of [run], over the calls that fit in 80 milliseconds.
-double _nanoseconds(bool Function(int i) run) {
-  final watch = Stopwatch()..start();
-  var calls = 0;
-  while (watch.elapsedMilliseconds < 80) {
-    for (var i = 0; i < 200; i++) {
-      if (run(i)) {
-        _sink++;
-      }
-    }
-    calls += 200;
-  }
-
-  return watch.elapsedMicroseconds * 1000 / calls;
-}
-
-/// One thing to measure, with `fabrio_core` and with the yardstick. Each call takes the next of four values, so that
-/// no call can be compiled into a constant.
-final class _Case {
-  final String name;
-
-  /// The most that the time of [subject] may be, as a multiple of the time of [yardstick].
-  final double budget;
-  final bool Function(int i) subject;
-  final bool Function(int i) yardstick;
-
-  _Case({
-    required this.name,
-    required this.budget,
-    required this.subject,
-    required this.yardstick,
-  });
-
-  /// Reads [texts] with [subject], and [yardstickTexts], or else [texts], with [yardstick].
-  factory _Case.read({
-    required String name,
-    required double budget,
-    required List<String> texts,
-    required bool Function(String text) subject,
-    required bool Function(String text) yardstick,
-    List<String>? yardstickTexts,
-  }) {
-    final other = yardstickTexts ?? texts;
-    return _Case(
-      name: name,
-      budget: budget,
-      subject: (i) => subject(texts[i & 3]),
-      yardstick: (i) => yardstick(other[i & 3]),
-    );
-  }
-
-  /// Runs [subject] on [values], and [measure] on the [DateTime]s of [yardstick].
-  static _Case of<T>({
-    required String name,
-    required double budget,
-    required List<T> values,
-    required bool Function(T value) subject,
-    required List<DateTime> yardstick,
-    required bool Function(DateTime value) measure,
-  }) => _Case(
-    name: name,
-    budget: budget,
-    subject: (i) => subject(values[i & 3]),
-    yardstick: (i) => measure(yardstick[i & 3]),
-  );
-}
-
-/// The times of one case, in nanoseconds per call.
-final class _Measured {
-  final double subject;
-  final double yardstick;
-
-  _Measured({
-    required this.subject,
-    required this.yardstick,
-  });
-
-  double get ratio => subject / yardstick;
-}
+/// Reads the next of the four [texts] with [DateTime.tryParse], the yardstick.
+bool Function(int i) _dateTime(List<String> texts) => _reading(texts, (text) => DateTime.tryParse(text) != null);
