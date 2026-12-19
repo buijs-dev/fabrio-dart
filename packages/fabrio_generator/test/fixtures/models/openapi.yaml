@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info: {title: models, version: 1.0.0}
+servers: [{url: https://example.invalid/v1}]
+paths: {}
+components:
+  schemas:
+    Parcel:
+      description: |
+        A parcel.
+
+        Sent as it is.
+      type: object
+      required: [id, label, weight, sentAt, note, tags, code, due, token]
+      properties:
+        id: {$ref: '#/components/schemas/ParcelId'}
+        label: {type: string, minLength: 1, maxLength: 40, pattern: '^[A-Z]+$'}
+        count: {type: integer, format: int32, minimum: 0, exclusiveMaximum: 100}
+        big: {type: integer}
+        bigText: {type: string, format: int64}
+        weight: {type: number}
+        price: {type: string, format: decimal}
+        ratio: {type: number, format: double, minimum: 0, maximum: 1}
+        fragile: {type: boolean}
+        sentOn: {type: string, format: date}
+        sentAt: {type: string, format: date-time}
+        opensAt: {type: string, format: time}
+        lead: {type: string, format: duration}
+        contact: {type: string, format: email}
+        site: {type: string, format: uri}
+        link: {type: string, format: uri-reference}
+        photo: {type: string, format: byte}
+        secret: {type: string, format: password, writeOnly: true}
+        version: {type: integer, readOnly: true}
+        note: {type: [string, 'null'], description: The note.}
+        remark: {type: string, nullable: true}
+        either: {anyOf: [{type: string}, {type: 'null'}]}
+        tags: {type: array, items: {type: string}, uniqueItems: true, minItems: 1, maxItems: 5}
+        lines: {type: array, items: {$ref: '#/components/schemas/Line'}}
+        matrix: {type: array, items: {type: array, items: {type: integer, format: int32}}}
+        attributes: {type: object, additionalProperties: {type: string, format: date}}
+        free: {type: object}
+        freeToo: {additionalProperties: true}
+        anything: {}
+        size: {type: string, enum: [S, M, L, null]}
+        outcome: {type: string, enum: ['https://example.invalid/outcomes/not-found', not-found, values]}
+        origin: {$ref: '#/components/schemas/Address', nullable: true}
+        backup: {allOf: [{$ref: '#/components/schemas/Address'}]}
+        code: {$ref: '#/components/schemas/Code', maxLength: 6}
+        status: {$ref: '#/components/schemas/Status'}
+        shape: {$ref: '#/components/schemas/Shape'}
+        dimensions:
+          type: object
+          properties:
+            width: {type: integer, format: int32}
+        switch: {type: string}
+        $kind: {type: string}
+        kinds: {type: object, additionalProperties: {$ref: '#/components/schemas/Status'}}
+        due: {type: [string, 'null'], format: date}
+        pin: {type: string, format: uuid, writeOnly: true}
+        token: {type: [string, 'null'], writeOnly: true}
+        records: {type: array, items: {type: object}}
+        values: {type: array, items: {}}
+        labels: {type: object, additionalProperties: {type: string}}
+        event: {$ref: '#/components/schemas/Event'}
+    Event:
+      type: object
+      required: [payload]
+      properties:
+        payload: {}
+        extra: {}
+        "two\nlines": {type: string}
+    ParcelId: {type: string, format: uuid}
+    Code: {type: string, minLength: 2, maxLength: 8}
+    Line:
+      type: object
+      required: [sku]
+      properties:
+        sku: {type: string}
+        parent: {$ref: '#/components/schemas/Line'}
+    Address:
+      allOf:
+        - $ref: '#/components/schemas/Place'
+        - type: object
+          required: [street]
+          properties:
+            street: {type: string}
+    Place:
+      type: object
+      properties:
+        city: {type: string, description: The city.}
+    Status: {type: string, enum: [new, done, isKnown]}
+    Shape:
+      description: A shape.
+      oneOf:
+        - $ref: '#/components/schemas/Circle'
+        - $ref: '#/components/schemas/Square'
+      discriminator:
+        propertyName: kind
+        mapping:
+          round: '#/components/schemas/Circle'
+    Circle:
+      type: object
+      required: [radius]
+      properties:
+        radius: {type: number, format: double}
+    Square: {type: object}

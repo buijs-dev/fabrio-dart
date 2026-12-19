@@ -1,7 +1,8 @@
 name: CI
 
-# Format, analysis and tests (tool/ci.sh). The workspace takes rialto_generator from git (dependency_overrides in
-# pubspec.yaml).
+# Format, analysis and tests (tool/ci.sh), on Linux, macOS and Windows: the generator runs where the app is built, and
+# finds the dart and the paths of each. The workspace takes rialto_generator from git (dependency_overrides in
+# pubspec.yaml). The runners of GitHub have Chrome, for the tests of fabrio_core on the web.
 on:
   push:
     branches: [ main, develop ]
@@ -12,11 +13,19 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        # Git Bash on Windows, so that tool/ci.sh runs the same everywhere.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
       - run: dart pub get
-      - run: tool/ci.sh
+      - run: sh tool/ci.sh

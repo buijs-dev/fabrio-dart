@@ -4,9 +4,9 @@ publish_to: none
 environment:
   sdk: ^3.11.0
 
-# The packages arrive slice by slice on the way to 1.0.0 (see the README). Slice 0 holds the contract frontend and
-# the IR of the generator.
+# The packages arrive slice by slice on the way to 1.0.0 (see the README). Slice 1 adds the runtime of the models.
 workspace:
+  - packages/fabrio_core
   - packages/fabrio_generator
 
 dev_dependencies:

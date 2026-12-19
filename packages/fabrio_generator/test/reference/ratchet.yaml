@@ -1,0 +1,21 @@
+# Per case of reference_test.dart: how many files of the reference the generator must produce byte for byte at least
+# (produced), and the files it produces that differ from the reference on purpose until a later slice (differs), each
+# with why. Each slice raises produced and empties differs; produced never goes down, and a file under differs that
+# no longer differs fails, so that it is taken off.
+shipment:
+  produced: 54
+  differs:
+    contract/api/models/create_shipment.g.dart: Patch comes with the operations (slice 2)
+    contract/api/models/decide_shipment.g.dart: Patch comes with the operations (slice 2)
+    contract/api/models/patch_shipment_contents.g.dart: Patch comes with the operations (slice 2)
+    contract/api/models/patch_shipment_note.g.dart: Patch comes with the operations (slice 2)
+    contract/api/models/replace_carrier.g.dart: Patch comes with the operations (slice 2)
+    contract/api/models.g.dart: the models that only operations use come with them (slice 2)
+    contract/api.g.dart: operations.g.dart comes with the operations (slice 2)
+    contract/contract.g.dart: scopes, errors and auth come with their slices (2 and 6)
+client:
+  produced: 2
+  differs:
+    contract/api/models.g.dart: the models that only operations use come with them (slice 2)
+    contract/api.g.dart: operations.g.dart comes with the operations (slice 2)
+    contract/contract.g.dart: scopes, errors and auth come with their slices (2 and 6)
