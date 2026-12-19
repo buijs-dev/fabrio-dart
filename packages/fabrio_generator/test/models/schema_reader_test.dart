@@ -48,6 +48,14 @@ String mapped(List<String> schemas) => [
 PropertyIR property(Map<String, SchemaIR> models, String key, String name) =>
     (models[key]! as SchemaObjectIR).properties.singleWhere((property) => property.wireName == name);
 
+/// What [select] reads of each property [names] of the object model [key], by its name.
+Map<String, Object?> properties(
+  Map<String, SchemaIR> models,
+  String key,
+  List<String> names,
+  Object? Function(PropertyIR property) select,
+) => {for (final name in names) name: select(property(models, key, name))};
+
 /// Each problem as its severity, message and pointer.
 List<String> described(List<Problem> problems) => [
   for (final problem in problems) '${problem.severity.name} ${problem.location.pointer}: ${problem.message}',
@@ -77,11 +85,14 @@ mappings:
       expect(problems, isEmpty);
       final models = ir.apis.single.schemas;
       expect(models.keys, ['Line', 'Note', 'Parcel']);
-      final id = property(models, 'Parcel', 'id');
-      expect(id.type, const TypeScalarIR(TypeScalarKind.uuid));
-      expect(id.constraints.minLength, 36);
-      expect(property(models, 'Parcel', 'line').type, const TypeRefIR('Line'));
-      expect(models['Parcel']!.pointer, '/components/schemas/Parcel');
+      expect(properties(models, 'Parcel', ['id', 'line'], (property) => property.type), {
+        'id': const TypeScalarIR(TypeScalarKind.uuid),
+        'line': const TypeRefIR('Line'),
+      });
+      expect(
+        (property(models, 'Parcel', 'id').constraints.minLength, models['Parcel']!.pointer),
+        (36, '/components/schemas/Parcel'),
+      );
     });
 
     test('a suffix follows the name of every model', () {
@@ -133,14 +144,9 @@ mappings:
           'A → A',
         ),
       };
+      const parcel = r"    Parcel: {type: object, properties: {p: {$ref: '#/components/schemas/A'}}}";
       for (final MapEntry(key: schemas, value: expected) in cases.entries) {
-        final (:problems, models: _) = readModels(
-          ['Parcel'],
-          '''
-    Parcel: {type: object, properties: {p: {\$ref: '#/components/schemas/A'}}}
-    $schemas
-''',
-        );
+        final (:problems, models: _) = readModels(['Parcel'], '$parcel\n    $schemas\n');
         expect(described(problems), [expected], reason: schemas);
       }
     });
@@ -163,10 +169,12 @@ mappings:
 ''',
       );
       expect(problems, isEmpty);
-      expect(property(models, 'Parcel', 'tree').type, const TypeListIR(TypeRefIR('TreeItem')));
+      expect(properties(models, 'Parcel', ['tree', 'id', 'again'], (property) => property.type), {
+        'tree': const TypeListIR(TypeRefIR('TreeItem')),
+        'id': const TypeScalarIR(TypeScalarKind.uuid),
+        'again': const TypeScalarIR(TypeScalarKind.uuid),
+      });
       expect(property(models, 'TreeItem', 'children').type, const TypeListIR(TypeRefIR('TreeItem')));
-      expect(property(models, 'Parcel', 'id').type, const TypeScalarIR(TypeScalarKind.uuid));
-      expect(property(models, 'Parcel', 'again').type, const TypeScalarIR(TypeScalarKind.uuid));
       expect(property(models, 'Node', 'parent').type, const TypeRefIR('Node'));
     });
   });
@@ -533,20 +541,25 @@ mappings:
 ''',
       );
       expect(problems, isEmpty);
-      final code = property(models, 'Parcel', 'code');
-      expect((code.description, code.constraints.minLength, code.constraints.maxLength), ('The code.', 2, 6));
-      final plain = property(models, 'Parcel', 'plain');
-      expect((plain.description, plain.constraints.minLength, plain.constraints.maxLength), ('A code.', 2, 8));
-      expect(property(models, 'Parcel', 'address').description, 'Where it goes.');
-      expect(property(models, 'Parcel', 'address').type, const TypeRefIR('Address'));
-      expect(property(models, 'Parcel', 'inherited').description, 'An address.');
-      final maybe = property(models, 'Parcel', 'maybe');
       expect(
-        (maybe.nullable, maybe.description, maybe.constraints.minLength, maybe.constraints.maxLength),
-        (true, 'Or none.', 2, 4),
+        properties(
+          models,
+          'Parcel',
+          ['code', 'plain', 'maybe'],
+          (property) => (property.description, property.constraints.minLength, property.constraints.maxLength),
+        ),
+        {'code': ('The code.', 2, 6), 'plain': ('A code.', 2, 8), 'maybe': ('Or none.', 2, 4)},
       );
-      final either = property(models, 'Parcel', 'either');
-      expect((either.nullable, either.constraints.minimum, either.constraints.maximum), (true, 1, 9));
+      final address = property(models, 'Parcel', 'address');
+      expect(
+        (address.description, address.type, property(models, 'Parcel', 'inherited').description),
+        ('Where it goes.', const TypeRefIR('Address'), 'An address.'),
+      );
+      final (maybe, either) = (property(models, 'Parcel', 'maybe'), property(models, 'Parcel', 'either'));
+      expect(
+        (maybe.nullable, either.nullable, either.constraints.minimum, either.constraints.maximum),
+        (true, true, 1, 9),
+      );
     });
 
     test('a map with nullable values fails, as an array with nullable items does', () {
@@ -680,13 +693,18 @@ types:
       ]);
       expect(problems.first.hint, 'send it as a string (type: string) to keep every digit');
       final weight = property(models, 'Parcel', 'weight');
-      expect(weight.type, const TypeScalarIR(TypeScalarKind.decimal));
       expect((weight.constraints.precision, weight.constraints.scale), (20, 3));
-      expect(property(models, 'Parcel', 'exact').type, const TypeScalarIR(TypeScalarKind.decimal, string: true));
-      expect(property(models, 'Parcel', 'count').type, const TypeScalarIR(TypeScalarKind.int32));
-      expect(property(models, 'Parcel', 'at').type, const TypeScalarIR(TypeScalarKind.offsetDateTime));
-      expect(property(models, 'Parcel', 'days').type, const TypeListIR(TypeScalarIR(TypeScalarKind.date)));
-      expect(property(models, 'Parcel', 'codes').type, const TypeListIR(TypeScalarIR(TypeScalarKind.uuid)));
+      expect(
+        properties(models, 'Parcel', ['weight', 'exact', 'count', 'at', 'days', 'codes'], (property) => property.type),
+        {
+          'weight': const TypeScalarIR(TypeScalarKind.decimal),
+          'exact': const TypeScalarIR(TypeScalarKind.decimal, string: true),
+          'count': const TypeScalarIR(TypeScalarKind.int32),
+          'at': const TypeScalarIR(TypeScalarKind.offsetDateTime),
+          'days': const TypeListIR(TypeScalarIR(TypeScalarKind.date)),
+          'codes': const TypeListIR(TypeScalarIR(TypeScalarKind.uuid)),
+        },
+      );
     });
 
     test('a pattern that does not compile fails, once for each schema, wherever it is used', () {
@@ -715,8 +733,10 @@ types:
       );
       expect(problems.first.message, startsWith('the pattern "[a-z" is no regular expression this client can check: '));
       expect(problems.last.message, startsWith('the pattern "(?<n" is no regular expression this client can check: '));
-      expect(property(models, 'Parcel', 'letters').constraints.pattern, r'^\p{L}+$');
-      expect(property(models, 'Parcel', 'next').constraints.pattern, r'^[A-Z]{2}$');
+      expect(properties(models, 'Parcel', ['letters', 'next'], (property) => property.constraints.pattern), {
+        'letters': r'^\p{L}+$',
+        'next': r'^[A-Z]{2}$',
+      });
     });
 
     test('a schema in several entries has the type of the first, and only its renames and those of the same type', () {
@@ -859,9 +879,8 @@ mappings:
       );
       expect(problems, isEmpty);
       final code = property(models, 'Parcel', 'code');
-      expect((code.constraints.minLength, code.constraints.maxLength), (2, 6));
+      expect((code.description, code.constraints.minLength, code.constraints.maxLength), ('A code.', 2, 6));
       expect((code.constraints.minimum, code.constraints.maximum, code.constraints.exclusiveMaximum), (2, 3, true));
-      expect(code.description, 'A code.');
       expect(property(models, 'Parcel', 'nested').constraints.maxLength, 8);
     });
     test('the values of a map take the type of map<K, V> of the contract', () {

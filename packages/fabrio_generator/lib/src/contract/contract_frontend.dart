@@ -13,10 +13,9 @@ import 'package:rialto_generator/rialto_generator.dart';
 
 import '../emit/dart_naming.dart';
 import '../pipeline/problem.dart';
+import 'contract_frontend_api.dart';
 import 'contract_terms.dart';
-import 'contract_typing.dart';
 import 'client_ir.dart';
-import '../models/schema_reader.dart';
 
 /// Reads what a client needs from a Rialto contract and the documents of its sources.
 ///
@@ -33,13 +32,6 @@ import '../models/schema_reader.dart';
 /// - `<source>.suffix`: appended to its type names; required when the app calls several sources;
 /// - `<source>.basePath`: the path before the operation paths; default the path of the first server URL.
 final class ContractFrontend {
-  /// The name of the file that exports the client of every source, `contract/contract.g.dart`, which a source of that
-  /// name would overwrite with its own.
-  static const _reserved = 'contract';
-
-  /// What a suffix may hold: it ends the name of a class, and a `$` would start an interpolation in a string of it.
-  static final _suffix = RegExp(r'^[A-Za-z0-9_]*$');
-
   /// A contract that is validated and bundled.
   final Contract contract;
   final Sources sources;
@@ -69,7 +61,15 @@ final class ContractFrontend {
       }
 
       directories[directory] = name;
-      if (_api(name, selected.length) case final api?) {
+      final api = ContractFrontendApi(
+        contract: contract,
+        sources: sources,
+        problems: problems,
+        options: options,
+        source: name,
+        count: selected.length,
+      ).read();
+      if (api != null) {
         apis.add(api);
       }
     }
@@ -79,14 +79,7 @@ final class ContractFrontend {
   }
 
   List<String> _selectedSources() {
-    final openApi = <String, JsonObject>{};
-    for (final name in contract.sources.keys) {
-      final source = contract.sources.object(name);
-      if (source.string(ContractKey.kind) == ContractValue.openApi) {
-        openApi[name] = source;
-      }
-    }
-
+    final openApi = _openApiSources();
     final option = options[GeneratorOption.sources];
     if (option == null) {
       return [
@@ -95,21 +88,7 @@ final class ContractFrontend {
       ];
     }
 
-    final names = {
-      for (final name in option.split(','))
-        if (name.trim().isNotEmpty) name.trim(),
-    };
-
-    for (final name in names) {
-      if (!openApi.containsKey(name)) {
-        problems.error(
-          message:
-              'the option ${GeneratorOption.sources} names "$name", which is not an OpenAPI source of the contract',
-          pointer: '/${ContractKey.sources}',
-        );
-      }
-    }
-
+    final names = _namedSources(option, openApi.keys);
     // In contract order, as the IR has them, whatever the order of the option; a name given twice is called once.
     return [
       for (final name in openApi.keys)
@@ -117,76 +96,27 @@ final class ContractFrontend {
     ];
   }
 
-  ApiIR? _api(String source, int count) {
-    if (DartNaming.snake(source) == _reserved) {
+  /// The OpenAPI sources of the contract, by name.
+  Map<String, JsonObject> _openApiSources() => {
+    for (final name in contract.sources.keys)
+      if (contract.sources.object(name) case final source when source.string(ContractKey.kind) == ContractValue.openApi)
+        name: source,
+  };
+
+  /// The names in the option [option], each once; a name that is none of [openApi] fails.
+  Set<String> _namedSources(String option, Iterable<String> openApi) {
+    final names = {
+      for (final name in option.split(','))
+        if (name.trim().isNotEmpty) name.trim(),
+    };
+
+    for (final name in names.where((name) => !openApi.contains(name))) {
       problems.error(
-        message: 'a source named "$source" would overwrite contract/$_reserved.g.dart',
-        pointer: '/${ContractKey.sources}/$source',
+        message: 'the option ${GeneratorOption.sources} names "$name", which is not an OpenAPI source of the contract',
+        pointer: '/${ContractKey.sources}',
       );
-      return null;
     }
 
-    final loaded = sources.loaded[source];
-    if (loaded is! LoadedSourceDocument) {
-      problems.error(
-        message: 'the OpenAPI source "$source" could not be read',
-        pointer: '/${ContractKey.sources}/$source',
-      );
-      return null;
-    }
-
-    if (count > 1 && !options.containsKey(GeneratorOption.suffix(source))) {
-      problems.error(
-        message: 'the app calls several OpenAPI sources, so "$source" needs a suffix for its type names',
-        pointer: '/${ContractKey.sources}/$source',
-        hint:
-            'set the option ${GeneratorOption.suffix(source)}, for example ${GeneratorOption.suffix(source)}=${DartNaming.pascal(source)}',
-      );
-      return null;
-    }
-
-    final suffix = options[GeneratorOption.suffix(source)] ?? '';
-    if (!_suffix.hasMatch(suffix)) {
-      problems.error(
-        message: 'the suffix "$suffix" of "$source" cannot end the name of a Dart class',
-        pointer: '/${ContractKey.sources}/$source',
-        hint:
-            'use letters, digits and _ only, for example ${GeneratorOption.suffix(source)}=${DartNaming.pascal(suffix)}',
-      );
-      return null;
-    }
-
-    final reader = SchemaReader(
-      source: source,
-      root: loaded.document.root,
-      suffix: suffix,
-      typing: ContractTyping(contract, source),
-      problems: problems,
-    );
-    for (final mapping in contract.mappings.whereType<Mapping>()) {
-      for (final side in [mapping.source, mapping.target]) {
-        if (ContractTyping.schemaKey(source, side) case final key?) {
-          reader.component(key);
-        }
-      }
-    }
-
-    return ApiIR(
-      source: source,
-      suffix: suffix,
-      basePath: options[GeneratorOption.basePath(source)] ?? _basePath(loaded.document.root),
-      schemas: reader.schemas,
-    );
-  }
-
-  static String _basePath(JsonObject root) {
-    final servers = root.list(OpenApiKey.servers);
-    final first = servers.isEmpty ? null : servers.first;
-    if (first is! Map<String, Object?>) {
-      return '';
-    }
-
-    final path = Uri.tryParse(JsonObject(first).string(OpenApiKey.url) ?? '')?.path ?? '';
-    return path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+    return names;
   }
 }

@@ -12,6 +12,7 @@
 import 'package:rialto_generator/rialto_generator.dart';
 
 import 'contract_terms.dart';
+import 'contract_typing_schema.dart';
 
 /// What the contract says about the schemas of one OpenAPI source through its `mappings` (M): the contract type of a
 /// property, such as `decimal(8,3)` where OpenAPI only says `number`; whether an enum is extensible (K2.7); and the
@@ -27,37 +28,15 @@ final class ContractTyping {
   final Contract contract;
   final ContractTypes _types;
 
-  /// The contract type or shape of each schema, by its key under `components/schemas`.
-  final Map<String, String> _targets = {};
-
-  /// Of each schema, the contract property of each property that its entries name, by the name of the property.
-  final Map<String, Map<String, String>> _renamed = {};
+  /// What the entries of `mappings` say of each schema, by its key under `components/schemas`.
+  final Map<String, ContractTypingSchema> _schemas;
 
   /// Reads the entries of `mappings` of [contract] that map a schema of [source].
   ContractTyping(
     this.contract,
     String source,
-  ) : _types = ContractTypes(contract) {
-    for (final mapping in contract.mappings.whereType<Mapping>()) {
-      final asSource = schemaKey(source, mapping.source);
-      final key = asSource ?? schemaKey(source, mapping.target);
-      if (key == null) {
-        continue;
-      }
-
-      final target = asSource == null ? mapping.source : mapping.target;
-      if (_targets.putIfAbsent(key, () => target) != target) {
-        continue;
-      }
-
-      final renamed = _renamed.putIfAbsent(key, () => {});
-      for (final MapEntry(key: name, value: property) in mapping.properties.entries) {
-        if (property.source case MappingSourcePath(:final path)) {
-          renamed.addAll(asSource == null ? {name: path} : {path: name});
-        }
-      }
-    }
-  }
+  ) : _types = ContractTypes(contract),
+      _schemas = ContractTypingSchema.read(contract, source);
 
   /// The key under `components/schemas` of [reference] when it is a schema of [source], such as `Shipment` of
   /// `api#/components/schemas/Shipment`; null for any other reference, such as a contract type.
@@ -73,41 +52,29 @@ final class ContractTyping {
 
   /// The contract type of the property [wire] of the schema [schema]; null when no entry maps the schema, or when the
   /// contract type has no such property.
-  TypeExpression? propertyType(String schema, String wire) => _resolve(schema, wire)?.property.type;
+  TypeExpression? propertyType(String schema, String wire) => _schemas[schema]?.resolve(_types, wire)?.property.type;
 
   /// The `description` of the contract type or shape that the schema [schema] maps with, or null.
-  String? typeDescription(String schema) => switch (_targets[schema]) {
+  String? typeDescription(String schema) => switch (_schemas[schema]) {
     null => null,
-    final target => contract.types[target]?.description ?? _shape(target)?.description,
+    final mapped => contract.types[mapped.target]?.description ?? mapped.shape(contract)?.description,
   };
 
   /// The `description` of the contract property that the property [wire] of the schema [schema] maps with, or null.
   /// A shape gives its own one, else that of its source.
   String? propertyDescription(String schema, String wire) {
-    final target = _targets[schema];
-    if (target == null) {
+    final mapped = _schemas[schema];
+    if (mapped == null) {
       return null;
     }
 
-    final own = _shape(target)?.properties[_contractProperty(schema, wire)]?.json[ContractKey.description];
-    return own is String ? own : _resolve(schema, wire)?.property.description;
+    final own = mapped.shape(contract)?.properties[mapped.contractProperty(wire)]?.json[ContractKey.description];
+    return own is String ? own : mapped.resolve(_types, wire)?.property.description;
   }
 
   /// Whether the schema [schema] maps with an extensible enum (K2.7).
-  bool extensibleEnum(String schema) => switch (contract.types[_targets[schema]]) {
+  bool extensibleEnum(String schema) => switch (contract.types[_schemas[schema]?.target]) {
     TypeDeclarationEnum(:final extensible) => extensible,
     _ => false,
-  };
-
-  ContractTypesPath? _resolve(String schema, String wire) => switch (_targets[schema]) {
-    null => null,
-    final target => _types.resolvePath(target, _contractProperty(schema, wire)),
-  };
-
-  String _contractProperty(String schema, String wire) => _renamed[schema]?[wire] ?? wire;
-
-  Shape? _shape(String name) => switch (contract.shapes[name]) {
-    final Shape shape => shape,
-    _ => null,
   };
 }

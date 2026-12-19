@@ -18,6 +18,26 @@ import '../emit/dart_naming.dart';
 /// scalar keeps its exact value (K2.1): an `int64` decodes with a range check on the web, a `decimal` is a `Decimal`,
 /// and a date-time keeps its offset or zone in a type of its own (K2.3).
 final class ModelTypes {
+  /// The scalars that are sent as the text of their `toString`.
+  static const _sentAsText = [
+    TypeScalarKind.date,
+    TypeScalarKind.time,
+    TypeScalarKind.dateTime,
+    TypeScalarKind.localDateTime,
+    TypeScalarKind.offsetDateTime,
+    TypeScalarKind.zonedDateTime,
+    TypeScalarKind.period,
+    TypeScalarKind.duration,
+    TypeScalarKind.uri,
+  ];
+
+  /// The scalars that are sent as their `value`.
+  static const _sentAsValue = [
+    TypeScalarKind.uuid,
+    TypeScalarKind.email,
+    TypeScalarKind.json,
+  ];
+
   final Map<String, SchemaIR> schemas;
 
   /// The keys of the schemas that one file refers to; decides whether it imports the models.
@@ -79,42 +99,16 @@ final class ModelTypes {
 
   /// Encodes the Dart value [expression] of [type], which is not null, as a JSON value; [expression] itself when it
   /// needs no conversion.
-  String encode(TypeIR type, String expression, [int depth = 0]) {
-    final element = 'e$depth';
-    return switch (type) {
-      TypeScalarIR(kind: TypeScalarKind.int64, string: true) => '$expression.toString()',
-      TypeScalarIR(kind: TypeScalarKind.decimal, :final string) => string ? '$expression.value' : '$expression.toNum()',
-      TypeScalarIR(kind: TypeScalarKind.uuid || TypeScalarKind.email) => '$expression.value',
-      TypeScalarIR(
-        kind: TypeScalarKind.date ||
-            TypeScalarKind.time ||
-            TypeScalarKind.dateTime ||
-            TypeScalarKind.localDateTime ||
-            TypeScalarKind.offsetDateTime ||
-            TypeScalarKind.zonedDateTime ||
-            TypeScalarKind.period ||
-            TypeScalarKind.duration ||
-            TypeScalarKind.uri,
-      ) =>
-        '$expression.toString()',
-      TypeScalarIR(kind: TypeScalarKind.bytes) => '${_library('dart:convert', 'base64Encode')}($expression)',
-      TypeScalarIR(kind: TypeScalarKind.json) => '$expression.value',
-      TypeScalarIR() => expression,
-      TypeRefIR(:final schema) => switch (_ref(schema)) {
-        SchemaEnumIR() => '$expression.wire',
-        final model => '${model.dartName}.encode($expression)',
-      },
-      TypeListIR(:final item) => switch (encode(item, element, depth + 1)) {
-        final encoded when encoded == element => expression,
-        final encoded => '[for (final $element in $expression) $encoded]',
-      },
-      TypeMapIR(value: null) => expression,
-      TypeMapIR(:final value?) => switch (encode(value, '$element.value', depth + 1)) {
-        final encoded when encoded == '$element.value' => expression,
-        final encoded => '{for (final $element in $expression.entries) $element.key: $encoded}',
-      },
-    };
-  }
+  String encode(TypeIR type, String expression, [int depth = 0]) => switch (type) {
+    TypeScalarIR() => _encodeScalar(type, expression),
+    TypeRefIR(:final schema) => switch (_ref(schema)) {
+      SchemaEnumIR() => '$expression.wire',
+      final model => '${model.dartName}.encode($expression)',
+    },
+    TypeListIR(:final item) => _encodeList(item, expression, depth),
+    TypeMapIR(value: null) => expression,
+    TypeMapIR(:final value?) => _encodeMap(value, expression, depth),
+  };
 
   /// A `T Function(Object? json)` that decodes one value of [type].
   String decoder(TypeIR type) => switch (type) {
@@ -159,6 +153,37 @@ final class ModelTypes {
     }
 
     return property.nullable ? 'Json.nullable(j, $key, $decode)' : 'Json.nested(j, $key, $decode)';
+  }
+
+  /// Encodes the scalar [expression] of [type]: a value type as its text or its value, bytes in base64, and an
+  /// `int64` of type string as its digits.
+  String _encodeScalar(TypeScalarIR type, String expression) => switch (type.kind) {
+    TypeScalarKind.int64 when type.string => '$expression.toString()',
+    TypeScalarKind.decimal => type.string ? '$expression.value' : '$expression.toNum()',
+    TypeScalarKind.bytes => '${_library('dart:convert', 'base64Encode')}($expression)',
+    final kind when _sentAsText.contains(kind) => '$expression.toString()',
+    final kind when _sentAsValue.contains(kind) => '$expression.value',
+    _ => expression,
+  };
+
+  /// Encodes the list [expression] with items of [item], element by element; [expression] itself when its items
+  /// need no conversion.
+  String _encodeList(TypeIR item, String expression, int depth) {
+    final element = 'e$depth';
+    return switch (encode(item, element, depth + 1)) {
+      final encoded when encoded == element => expression,
+      final encoded => '[for (final $element in $expression) $encoded]',
+    };
+  }
+
+  /// Encodes the map [expression] with values of [value], entry by entry; [expression] itself when its values need
+  /// no conversion.
+  String _encodeMap(TypeIR value, String expression, int depth) {
+    final element = 'e$depth';
+    return switch (encode(value, '$element.value', depth + 1)) {
+      final encoded when encoded == '$element.value' => expression,
+      final encoded => '{for (final $element in $expression.entries) $element.key: $encoded}',
+    };
   }
 
   String _nullable(TypeIR type) => '${this.type(type)}?';

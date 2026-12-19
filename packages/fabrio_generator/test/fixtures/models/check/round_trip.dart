@@ -36,69 +36,87 @@ T roundTrip<T>(T value, Map<String, Object?> Function(T value) encode, T Functio
     decode(jsonDecode(jsonEncode(encode(value))));
 
 void main() {
-  final parcel = Parcel(
-    id: Uuid.parse('6f1c2b3a-0d4e-4f5a-9b8c-7d6e5f4a3b2c'),
-    label: 'ABC',
-    count: 3,
-    big: 9007199254740991,
-    bigText: 42,
-    weight: Decimal.parse('12.345'),
-    price: Decimal.parse('0.10'),
-    ratio: 0.5,
-    fragile: true,
-    sentOn: LocalDate(2026, 12, 18),
-    sentAt: Instant.parse('2026-12-18T09:30:00.123456789Z'),
-    opensAt: LocalTime(9, 0),
-    startsAt: OffsetDateTime.parse('2026-12-18T09:30:00+01:00'),
-    meetsAt: ZonedDateTime.parse('2026-12-18T09:30:00+01:00[Europe/Amsterdam]'),
-    localAt: LocalDateTime(2026, 12, 18, 9, 30),
-    term: Period(years: 1, months: 2),
-    lead: IsoDuration.parse('P1DT2H0.000000001S'),
-    contact: Email.parse('a@b.nl'),
-    site: Uri.parse('https://example.invalid'),
-    link: Uri.parse('/parcels/1'),
-    photo: FrozenBytes.of([1, 2, 3]),
-    note: null,
-    remark: 'fragile',
-    either: 'x',
-    tags: FrozenList.of(['a', 'b']),
-    lines: const FrozenList.constant([
-      Line(
-        sku: 'a',
-        parent: Line(sku: 'b'),
-      ),
-    ]),
-    matrix: FrozenList.of([
-      FrozenList.of([1, 2]),
-      FrozenList.of([3]),
-    ]),
-    attributes: FrozenMap.of({'due': LocalDate(2027, 1, 1)}),
-    free: FrozenMap.json({'a': 1}),
-    freeToo: FrozenMap.json({
-      'b': [true],
-    }),
-    anything: FrozenJson.of([1, 'two']),
-    size: ParcelSize.m,
-    outcome: ParcelOutcome.notFound2,
-    origin: const Address(city: 'Utrecht', street: 'Oudegracht'),
-    backup: const Address(street: 'Neude'),
-    code: 'AB12',
-    status: Status.done,
-    shape: const ShapeCircle(Circle(radius: 1.5)),
-    dimensions: const ParcelDimensions(width: 10),
-    switch$: 'on',
-    kind: 'box',
-    kinds: const FrozenMap.constant({'first': Status.new$}),
-    due: LocalDate(2027, 2, 1),
-    pin: Uuid.parse('7c9e6679-7425-40de-944b-e07fc1f90ae7'),
-    token: null,
-    records: FrozenList.of([
-      FrozenMap.json({'a': 1}),
-    ]),
-    values: FrozenList.of([FrozenJson.of(1), FrozenJson.of(null), FrozenJson.of('x')]),
-    labels: const FrozenMap.constant({'colour': 'red'}),
-  );
+  final parcel = fullParcel();
+  checkEncoding(parcel);
+  final decoded = roundTrip(parcel, Parcel.encode, Parcel.decode);
+  check(decoded.secret == null && decoded.pin == null, 'a write-only property is never received');
+  checkEquality(parcel, decoded, sentParcel(parcel));
+  checkDoubles();
+  checkVariants();
+  checkFrozen(parcel, decoded);
+  checkBuilt(parcel);
+  checkConstant();
+  checkEvents();
+  checkValidation(parcel);
+  print('ok');
+}
 
+/// A parcel with a value for every property but the write-only ones.
+Parcel fullParcel() => Parcel(
+  id: Uuid.parse('6f1c2b3a-0d4e-4f5a-9b8c-7d6e5f4a3b2c'),
+  label: 'ABC',
+  count: 3,
+  big: 9007199254740991,
+  bigText: 42,
+  weight: Decimal.parse('12.345'),
+  price: Decimal.parse('0.10'),
+  ratio: 0.5,
+  fragile: true,
+  sentOn: LocalDate(2026, 12, 18),
+  sentAt: Instant.parse('2026-12-18T09:30:00.123456789Z'),
+  opensAt: LocalTime(9, 0),
+  startsAt: OffsetDateTime.parse('2026-12-18T09:30:00+01:00'),
+  meetsAt: ZonedDateTime.parse('2026-12-18T09:30:00+01:00[Europe/Amsterdam]'),
+  localAt: LocalDateTime(2026, 12, 18, 9, 30),
+  term: Period(years: 1, months: 2),
+  lead: IsoDuration.parse('P1DT2H0.000000001S'),
+  contact: Email.parse('a@b.nl'),
+  site: Uri.parse('https://example.invalid'),
+  link: Uri.parse('/parcels/1'),
+  photo: FrozenBytes.of([1, 2, 3]),
+  note: null,
+  remark: 'fragile',
+  either: 'x',
+  tags: FrozenList.of(['a', 'b']),
+  lines: const FrozenList.constant([
+    Line(
+      sku: 'a',
+      parent: Line(sku: 'b'),
+    ),
+  ]),
+  matrix: FrozenList.of([
+    FrozenList.of([1, 2]),
+    FrozenList.of([3]),
+  ]),
+  attributes: FrozenMap.of({'due': LocalDate(2027, 1, 1)}),
+  free: FrozenMap.json({'a': 1}),
+  freeToo: FrozenMap.json({
+    'b': [true],
+  }),
+  anything: FrozenJson.of([1, 'two']),
+  size: ParcelSize.m,
+  outcome: ParcelOutcome.notFound2,
+  origin: const Address(city: 'Utrecht', street: 'Oudegracht'),
+  backup: const Address(street: 'Neude'),
+  code: 'AB12',
+  status: Status.done,
+  shape: const ShapeCircle(Circle(radius: 1.5)),
+  dimensions: const ParcelDimensions(width: 10),
+  switch$: 'on',
+  kind: 'box',
+  kinds: const FrozenMap.constant({'first': Status.new$}),
+  due: LocalDate(2027, 2, 1),
+  pin: Uuid.parse('7c9e6679-7425-40de-944b-e07fc1f90ae7'),
+  token: null,
+  records: FrozenList.of([
+    FrozenMap.json({'a': 1}),
+  ]),
+  values: FrozenList.of([FrozenJson.of(1), FrozenJson.of(null), FrozenJson.of('x')]),
+  labels: const FrozenMap.constant({'colour': 'red'}),
+);
+
+/// How each scalar, a required null and a variant are sent.
+void checkEncoding(Parcel parcel) {
   final json = Parcel.encode(parcel);
   check(json['bigText'] == '42', 'an int64 of type string is sent as a string');
   check(json['weight'] == 12.345 && json['price'] == '0.1', 'a decimal is sent as its type says');
@@ -114,9 +132,10 @@ void main() {
   );
   check(json.containsKey('note') && !json.containsKey('version'), 'a required null is sent, a read-only not');
   check((json['shape'] as Map<String, Object?>)['kind'] == 'round', 'a variant is sent with its discriminator');
+}
 
-  final decoded = roundTrip(parcel, Parcel.encode, Parcel.decode);
-  check(decoded.secret == null && decoded.pin == null, 'a write-only property is never received');
+/// A parcel with its write-only properties, which are sent.
+Parcel sentParcel(Parcel parcel) {
   final sent = Parcel(
     id: parcel.id,
     label: parcel.label,
@@ -133,64 +152,78 @@ void main() {
   final sentJson = Parcel.encode(sent);
   check(sentJson['secret'] == 'hidden' && sentJson['token'] == 'secret', 'a write-only property is sent');
   check(sentJson['pin'] == parcel.pin!.value && sentJson.containsKey('due'), 'a required null is sent');
-  final received = Parcel(
-    id: parcel.id,
-    label: parcel.label,
-    count: parcel.count,
-    big: parcel.big,
-    bigText: parcel.bigText,
-    weight: parcel.weight,
-    price: parcel.price,
-    ratio: parcel.ratio,
-    fragile: parcel.fragile,
-    sentOn: parcel.sentOn,
-    sentAt: parcel.sentAt,
-    opensAt: parcel.opensAt,
-    startsAt: parcel.startsAt,
-    meetsAt: parcel.meetsAt,
-    localAt: parcel.localAt,
-    term: parcel.term,
-    lead: parcel.lead,
-    contact: parcel.contact,
-    site: parcel.site,
-    link: parcel.link,
-    photo: parcel.photo,
-    note: parcel.note,
-    remark: parcel.remark,
-    either: parcel.either,
-    tags: parcel.tags,
-    lines: parcel.lines,
-    matrix: parcel.matrix,
-    attributes: parcel.attributes,
-    free: parcel.free,
-    freeToo: parcel.freeToo,
-    anything: parcel.anything,
-    size: parcel.size,
-    outcome: parcel.outcome,
-    origin: parcel.origin,
-    backup: parcel.backup,
-    code: parcel.code,
-    status: parcel.status,
-    shape: parcel.shape,
-    dimensions: parcel.dimensions,
-    switch$: parcel.switch$,
-    kind: parcel.kind,
-    kinds: parcel.kinds,
-    due: parcel.due,
-    token: parcel.token,
-    records: parcel.records,
-    values: parcel.values,
-    labels: parcel.labels,
-  );
+  return sent;
+}
+
+/// [decoded], the round trip of [parcel], equals [parcel] without its write-only properties, and differs from [sent].
+void checkEquality(Parcel parcel, Parcel decoded, Parcel sent) {
+  final received = withoutWriteOnly(parcel);
   check(decoded == received, 'a parcel equals what it sent, without its write-only properties: $decoded');
   check(decoded.hashCode == received.hashCode, 'equal parcels have equal hashes');
   check(decoded != sent, 'different parcels differ');
+}
 
+/// [parcel] as it is received: without its write-only properties.
+Parcel withoutWriteOnly(Parcel parcel) => Parcel(
+  id: parcel.id,
+  label: parcel.label,
+  count: parcel.count,
+  big: parcel.big,
+  bigText: parcel.bigText,
+  weight: parcel.weight,
+  price: parcel.price,
+  ratio: parcel.ratio,
+  fragile: parcel.fragile,
+  sentOn: parcel.sentOn,
+  sentAt: parcel.sentAt,
+  opensAt: parcel.opensAt,
+  startsAt: parcel.startsAt,
+  meetsAt: parcel.meetsAt,
+  localAt: parcel.localAt,
+  term: parcel.term,
+  lead: parcel.lead,
+  contact: parcel.contact,
+  site: parcel.site,
+  link: parcel.link,
+  photo: parcel.photo,
+  note: parcel.note,
+  remark: parcel.remark,
+  either: parcel.either,
+  tags: parcel.tags,
+  lines: parcel.lines,
+  matrix: parcel.matrix,
+  attributes: parcel.attributes,
+  free: parcel.free,
+  freeToo: parcel.freeToo,
+  anything: parcel.anything,
+  size: parcel.size,
+  outcome: parcel.outcome,
+  origin: parcel.origin,
+  backup: parcel.backup,
+  code: parcel.code,
+  status: parcel.status,
+  shape: parcel.shape,
+  dimensions: parcel.dimensions,
+  switch$: parcel.switch$,
+  kind: parcel.kind,
+  kinds: parcel.kinds,
+  due: parcel.due,
+  token: parcel.token,
+  records: parcel.records,
+  values: parcel.values,
+  labels: parcel.labels,
+);
+
+/// A double that is NaN, and an exclusive flag without its bound.
+void checkDoubles() {
   const nan = Circle(radius: double.nan);
   check(nan == const Circle(radius: double.nan), 'a double field that is NaN equals its copy (D5)');
   check(nan.hashCode == const Circle(radius: double.nan).hashCode, 'and has its hash');
   check(!ParcelValidation.floor.exclusiveMinimum, 'an exclusive flag without its bound bounds nothing');
+}
 
+/// Variants and enums come back, and an unknown one is rejected.
+void checkVariants() {
   final square = roundTrip<Shape>(const ShapeSquare(Square()), Shape.encode, Shape.decode);
   check(square == const ShapeSquare(Square()), 'a variant without properties comes back');
   check(Status.decode('lost').wire == 'lost' && !Status.decode('lost').isKnown, 'an extensible enum keeps a value');
@@ -207,7 +240,10 @@ void main() {
   } on JsonDecodeException catch (e) {
     check(e.expected == 'Shape', 'the rejection names the union');
   }
+}
 
+/// Neither a decoded model nor one that was built can be changed.
+void checkFrozen(Parcel parcel, Parcel decoded) {
   check(
     [
       () => decoded.free!['x'] = 1,
@@ -228,6 +264,10 @@ void main() {
     ].every(throwsUnsupported),
     'a model that was built cannot be changed either, also within',
   );
+}
+
+/// A model that was built does not change with the list it was given.
+void checkBuilt(Parcel parcel) {
   final tags = ['a'];
   final built = Parcel(
     id: parcel.id,
@@ -246,6 +286,10 @@ void main() {
     built.tags.length == 1 && built.hashCode == hash,
     'FrozenList.of copies: changing the list it was given changes neither the model nor its hash',
   );
+}
+
+/// A const model holds const collections, and a model never changes with its document.
+void checkConstant() {
   const constant = Event(
     payload: FrozenJson.constant({
       'n': [1],
@@ -265,6 +309,10 @@ void main() {
   ((document['payload']! as Map<String, Object?>)['n']! as List<Object?>).add(2);
   check(event.payload.toString() == '{n: [1]}' && event.extra == null, 'changing the document never changes a model');
   check(Event.decode({'payload': null}).payload == null, 'a required json value may be null, as null is a JSON value');
+}
+
+/// The json values and the wire names of an event.
+void checkEvents() {
   final lines = Event.decode({'payload': 1, 'two\nlines': 'x'});
   check(lines.twoLines == 'x' && '$lines'.contains('two\nlines: x'), 'a wire name with a line break is written out');
   check(Status.isKnown$.wire == 'isKnown' && Status.isKnown$.isKnown, 'a member isKnown of an extensible enum');
@@ -274,7 +322,10 @@ void main() {
   } on JsonDecodeException catch (e) {
     check(e.path == 'payload', 'the rejection names the property');
   }
+}
 
+/// The rules of the properties.
+void checkValidation(Parcel parcel) {
   check(ParcelValidation.tags.check(['a', 'a']) == const UiFieldError.code('uniqueItems'), 'the rules of a property');
   check(
     ParcelValidation.weight.check(Decimal.parse('1.2345')) == const UiFieldError.code('precision') &&
@@ -295,5 +346,4 @@ void main() {
         Decimal.parse('1.5'),
     'a decimal is read from a string too',
   );
-  print('ok');
 }
