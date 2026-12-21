@@ -1,0 +1,3 @@
+# The runtime also runs in the browser, where an int is a double: each test runs on the VM and in Chrome.
+platforms: [vm, chrome]
+filename: '*_test.dart'
