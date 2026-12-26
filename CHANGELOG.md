@@ -70,6 +70,8 @@ Towards 1.0.0, built in slices. This section holds slice 0, the foundation, and 
     there, `FrozenList.of` copies one, and `decode` gives them without a copy;
   - a schema key that starts with a digit names a model that does not (`2faToken` gives `V2faToken`);
   - a required `json` property has to be there, though it may be null, as null is a JSON value;
+  - `null` without quotes in the `type` of a schema, which YAML reads as no text, is the type `'null'` too, also in a
+    list of types, in a schema or null and in a part of an `allOf` (M2.8);
   - a description or a bound next to a reference wins over that of the schema it refers to, also in an `allOf` of one
     part and in a schema or null;
   - a `decimal(p,s)` is held to its digits as part of its type, also as an element of a list or a value of a map:

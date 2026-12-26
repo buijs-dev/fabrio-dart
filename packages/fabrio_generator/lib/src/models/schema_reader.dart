@@ -477,7 +477,8 @@ final class SchemaReader {
   static bool _hasType(_Node declaration) => _typeKeys.any(declaration.node.containsKey);
 
   static bool _sameType(Map<String, Object?> a, Map<String, Object?> b) =>
-      _typeKeys.every((key) => _equalJson(a[key], b[key]));
+      _equalJson(_types(a), _types(b)) &&
+      _typeKeys.where((key) => key != OpenApiKey.type).every((key) => _equalJson(a[key], b[key]));
 
   static bool _equalJson(Object? a, Object? b) => switch ((a, b)) {
     (final List<Object?> x, final List<Object?> y) =>
@@ -698,11 +699,7 @@ final class SchemaReader {
       return null;
     }
 
-    final types = switch (node[OpenApiKey.type]) {
-      final String type => [type],
-      final List<Object?> types => [for (final type in types) '$type'],
-      _ => const <String>[],
-    };
+    final types = _types(node);
     if (types.contains(OpenApiValue.object)) {
       return node[OpenApiKey.additionalProperties] is Map ? 'a map' : null;
     }
@@ -741,12 +738,7 @@ final class SchemaReader {
       return _orNull(schema, nameHint, contractType: contractType);
     }
 
-    // OpenAPI 3.0 says `nullable: true`, 3.1 `type: [x, 'null']`; both mean the same.
-    final types = switch (node[OpenApiKey.type]) {
-      final String type => [type],
-      final List<Object?> types => types,
-      _ => const <Object?>[],
-    };
+    final types = _types(node);
     final nullable = _nullable(node);
     final named = types.where((type) => type != OpenApiValue.nullType).toList();
     final typed = _Typed.of(
@@ -769,7 +761,7 @@ final class SchemaReader {
       return _namedInline(schema, nameHint, typed, contractType: contractType);
     }
 
-    return _typeOf(schema, named.isEmpty ? null : '${named.single}', nameHint, typed, contractType: contractType);
+    return _typeOf(schema, named.firstOrNull, nameHint, typed, contractType: contractType);
   }
 
   /// A `$ref`: to a schema that becomes a model, or to an alias, whose type and constraints the property takes, its
@@ -836,8 +828,7 @@ final class SchemaReader {
     final alternatives = schema.node[keyword] as List<Object?>;
     final nonNull = [
       for (final (index, option) in alternatives.indexed)
-        if (_map(option)[OpenApiKey.type] != OpenApiValue.nullType)
-          (node: _map(option), pointer: '${schema.pointer}/$keyword/$index'),
+        if (!_isNull(_map(option))) (node: _map(option), pointer: '${schema.pointer}/$keyword/$index'),
     ];
     if (alternatives.length != 2 || nonNull.length != 1) {
       problems.error(
@@ -1171,11 +1162,20 @@ final class SchemaReader {
 
   /// OpenAPI 3.0 says `nullable: true`, 3.1 `type: [x, 'null']`; both mean the same.
   static bool _nullable(Map<String, Object?> node) =>
-      node[OpenApiKey.nullable] == true ||
-      switch (node[OpenApiKey.type]) {
-        final List<Object?> types => types.contains(OpenApiValue.nullType),
-        final type => type == OpenApiValue.nullType,
-      };
+      node[OpenApiKey.nullable] == true || _types(node).contains(OpenApiValue.nullType);
+
+  /// Whether [node] is a schema of null alone, `type: 'null'`.
+  static bool _isNull(Map<String, Object?> node) =>
+      node[OpenApiKey.type] is! List && _types(node).contains(OpenApiValue.nullType);
+
+  /// The types that [node] names, none when it has no `type`. YAML reads `null` without quotes as no text, and it is
+  /// the type `null` too (M2.8).
+  static List<String> _types(Map<String, Object?> node) => switch (node[OpenApiKey.type]) {
+    final String type => [type],
+    final List<Object?> types => [for (final type in types) '$type'],
+    null when node.containsKey(OpenApiKey.type) => const [OpenApiValue.nullType],
+    _ => const [],
+  };
 
   static bool _readOnly(Map<String, Object?> node) => node[OpenApiKey.readOnly] == true;
 

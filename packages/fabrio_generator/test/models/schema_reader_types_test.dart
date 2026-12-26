@@ -367,6 +367,43 @@ mappings:
       expect(property(models, 'Parcel', 'loose').constraints.minimum, isNull);
     });
 
+    test("null without quotes is the type 'null' too, as YAML reads it as no text (M2.8)", () {
+      const schemas = r'''
+    Parcel:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            code: {type: [string, 'null'], maxLength: 8}
+            note: {type: [string, 'null']}
+            nothing: {type: 'null'}
+            either: {anyOf: [{type: integer}, {type: 'null'}]}
+            shape: {$ref: '#/components/schemas/Shape'}
+    Base: {type: object, properties: {code: {type: [string, "null"]}}}
+    Shape: {oneOf: [{$ref: '#/components/schemas/Circle'}], discriminator: {propertyName: kind}}
+    Circle: {type: [object, 'null']}
+''';
+      List<Object?> read(String schemas) {
+        final (:models, :problems) = readModels(['Parcel'], schemas);
+        expect(problems, isEmpty);
+        return [
+          for (final property in (models['Parcel']! as SchemaObjectIR).properties)
+            (property.wireName, property.type, property.nullable, property.constraints.maxLength),
+        ];
+      }
+
+      final quoted = read(schemas);
+      expect(quoted, [
+        ('code', const TypeScalarIR(TypeScalarKind.string), true, 8),
+        ('note', const TypeScalarIR(TypeScalarKind.string), true, null),
+        ('nothing', const TypeScalarIR(TypeScalarKind.json), true, null),
+        ('either', const TypeScalarIR(TypeScalarKind.int64), true, null),
+        ('shape', const TypeRefIR('Shape'), false, null),
+      ]);
+      // Base keeps its quotes, so that the two parts of the allOf write the type of code in both ways.
+      expect(read(schemas.replaceAll("'null'", 'null')), quoted);
+    });
+
     test('an alias keeps its constraints, and those of the property win', () {
       final (:models, :problems) = readModels(
         ['Parcel'],
