@@ -24,7 +24,7 @@ jobs:
         # Git Bash on Windows, so that tool/ci.sh runs the same everywhere.
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The Dart SDK that mise.toml pins.
       - uses: buijs-dev/ci-templates/.github/actions/setup-dart@main
       - name: rialto-spec at the branch of the same name, else develop
