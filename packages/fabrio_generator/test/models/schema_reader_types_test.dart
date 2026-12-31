@@ -73,7 +73,8 @@ void main() {
         codes: {type: array, items: {type: string}}
         photo: {type: string}
 ''',
-        contract: r'''
+        contract: (
+          types: r'''
 types:
   Model0:
     kind: value
@@ -86,6 +87,8 @@ types:
       codes: {type: 'set<uuid>'}
       photo: {type: binary}
 ''',
+          names: ['weight', 'exact', 'count', 'at', 'days', 'codes', 'photo'],
+        ),
       );
       expect(described(problems), [
         'warning /components/schemas/Parcel/properties/weight: a decimal(20,3) sent as a JSON number is only exact up '
@@ -122,7 +125,8 @@ types:
         endsOn: {type: string, format: date-time-local}
         plainTime: {type: string}
 ''',
-        contract: r'''
+        contract: (
+          types: r'''
 types:
   Model0:
     kind: value
@@ -133,6 +137,8 @@ types:
       endsOn: {type: localDateTime}
       plainTime: {type: localTime}
 ''',
+          names: ['opensAt', 'startsOn', 'closesAt', 'endsOn', 'plainTime'],
+        ),
       );
       expect(described(problems), [
         'error /components/schemas/Parcel/properties/opensAt: the contract type localTime has no offset, such as '
@@ -173,9 +179,10 @@ mappings:
     target: Opening
     direction: toTarget
     properties:
-      opensAt: {converter: {toTarget: timeOfDay, nulls: pass, scope: whole}}
+      opensAt: {source: opensAt, converter: {toTarget: timeOfDay, nulls: pass, scope: whole}}
       closesAt: {source: shutsAt, converter: {toTarget: timeOfDay}}
       checkedAt: {custom: true}
+      plain: {source: plain}
 ''',
         openApi(r'''
     Parcel:
@@ -237,7 +244,7 @@ mappings:
       });
     });
 
-    test('a schema in several entries has the type of the first, and only its renames and those of the same type', () {
+    test('a schema in several entries has the type of the first, and only its names and those of the same type', () {
       final (:ir, :problems) = readText(
         r'''
 types:
@@ -281,10 +288,11 @@ mappings:
       expect(problems, isEmpty);
       final models = ir.apis.single.schemas;
       expect(models['Parcel']!.description, 'A parcel.');
-      for (final name in ['grams', 'weight']) {
-        final constraints = property(models, 'Parcel', name).constraints;
-        expect((constraints.precision, constraints.scale), (8, 3), reason: name);
-      }
+      final grams = property(models, 'Parcel', 'grams').constraints;
+      expect((grams.precision, grams.scale), (8, 3));
+      // The contract type has a `weight` too, but an equal name does not correspond (M2.11).
+      final weight = property(models, 'Parcel', 'weight').constraints;
+      expect((weight.precision, weight.scale), (null, null));
       expect(property(models, 'Parcel', 'n').type, const TypeScalarIR(TypeScalarKind.int32));
     });
 
@@ -433,7 +441,8 @@ mappings:
         due: {type: object, additionalProperties: {type: string}}
         weights: {type: object, additionalProperties: {type: string}}
 ''',
-        contract: r'''
+        contract: (
+          types: r'''
 types:
   Model0:
     kind: value
@@ -441,6 +450,8 @@ types:
       due: {type: 'map<string, date>'}
       weights: {type: 'map<string, decimal(8,3)>'}
 ''',
+          names: ['due', 'weights'],
+        ),
       );
       expect(problems, isEmpty);
       expect(property(models, 'Parcel', 'due').type, const TypeMapIR(TypeScalarIR(TypeScalarKind.date)));

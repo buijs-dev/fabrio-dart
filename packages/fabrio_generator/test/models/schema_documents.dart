@@ -24,21 +24,31 @@ components:
   schemas:
 $schemas''';
 
-/// `mappings` that map each schema of [schemas], by its escaped key, with a contract type, toward the contract.
-String mapped(List<String> schemas) => [
+/// `mappings` that map each schema of [schemas], by its escaped key, with a contract type, toward the contract. Each
+/// property of [names] maps with the contract property of that name.
+String mapped(
+  List<String> schemas, {
+  List<String> names = const [],
+}) => [
   'mappings:',
   for (final (index, schema) in schemas.indexed)
-    '  - {source: api#/components/schemas/$schema, target: Model$index, direction: toTarget}',
+    '  - {source: api#/components/schemas/$schema, target: Model$index, direction: toTarget, '
+        'properties: {${[for (final name in names) '$name: {source: $name}'].join(', ')}}}',
 ].join('\n');
 
-/// The models of source `api` when the contract maps [schemas] of the OpenAPI [document], and the problems.
+/// The models of source `api` when the contract maps [schemas] of the OpenAPI [document], and the problems. The
+/// [contract] adds its `types`, and the mapping names the properties `names`.
 ({Map<String, SchemaIR> models, List<Problem> problems}) readModels(
   List<String> schemas,
   String document, {
-  String contract = '',
+  ({String types, List<String> names}) contract = (types: '', names: const []),
   Map<String, String> options = const {},
 }) {
-  final (:ir, :problems) = readText('$contract\n${mapped(schemas)}\n', openApi(document), options);
+  final (:ir, :problems) = readText(
+    '${contract.types}\n${mapped(schemas, names: contract.names)}\n',
+    openApi(document),
+    options,
+  );
   return (models: ir.apis.single.schemas, problems: problems);
 }
 

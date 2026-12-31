@@ -11,7 +11,7 @@
 
 import '../contract/client_ir.dart';
 import '../contract/contract_terms.dart';
-import '../emit/dart_naming.dart';
+import '../emit/dart_text.dart';
 import '../emit/generated_file.dart';
 import 'model_types.dart';
 import 'property_ir.dart';
@@ -67,10 +67,10 @@ abstract final class ModelRenderer {
   static String _enum(SchemaEnumIR schema) {
     final name = schema.dartName;
     final b = StringBuffer();
-    DartNaming.docLines(schema.description).forEach(b.writeln);
+    DartText.docLines(schema.description).forEach(b.writeln);
     b.writeln('enum $name {');
     for (final value in schema.values) {
-      b.writeln('  ${value.dartName}(${DartNaming.stringLiteral(value.wire)}),');
+      b.writeln('  ${value.dartName}(${DartText.stringLiteral(value.wire)}),');
     }
 
     b
@@ -86,7 +86,7 @@ abstract final class ModelRenderer {
     for (final value in schema.values) {
       // `json` is also the parameter: only the enum names the value then.
       final member = value.dartName == _decodeParameter ? '$name.${value.dartName}' : value.dartName;
-      b.writeln('    ${DartNaming.stringLiteral(value.wire)} => $member,');
+      b.writeln('    ${DartText.stringLiteral(value.wire)} => $member,');
     }
 
     b
@@ -100,7 +100,7 @@ abstract final class ModelRenderer {
   static String _extensibleEnum(SchemaEnumIR schema) {
     final name = schema.dartName;
     final b = StringBuffer();
-    DartNaming.docLines(schema.description).forEach(b.writeln);
+    DartText.docLines(schema.description).forEach(b.writeln);
     if (schema.description != null) {
       b.writeln('///');
     }
@@ -111,7 +111,7 @@ abstract final class ModelRenderer {
       ..writeln('  const $name._(this.wire);')
       ..writeln();
     for (final value in schema.values) {
-      b.writeln('  static const ${value.dartName} = $name._(${DartNaming.stringLiteral(value.wire)});');
+      b.writeln('  static const ${value.dartName} = $name._(${DartText.stringLiteral(value.wire)});');
     }
 
     b
@@ -144,9 +144,9 @@ abstract final class ModelRenderer {
   /// A sealed class with a case per variant; the discriminator decides which one decodes (K2.8).
   static String _union(SchemaUnionIR schema, ModelTypes types) {
     final name = schema.dartName;
-    final key = DartNaming.stringLiteral(schema.discriminator);
+    final key = DartText.stringLiteral(schema.discriminator);
     final b = StringBuffer();
-    DartNaming.docLines(schema.description).forEach(b.writeln);
+    DartText.docLines(schema.description).forEach(b.writeln);
     if (schema.description != null) {
       b.writeln('///');
     }
@@ -160,7 +160,7 @@ abstract final class ModelRenderer {
       ..writeln('  static Map<String, Object?> encode($name v) => switch (v) {');
     for (final variant in schema.variants) {
       final model = types.type(TypeRefIR(variant.schema));
-      final wire = DartNaming.stringLiteral(variant.wire);
+      final wire = DartText.stringLiteral(variant.wire);
       b.writeln('    ${variant.dartName}(:final value) => {...$model.encode(value), $key: $wire},');
     }
 
@@ -173,7 +173,7 @@ abstract final class ModelRenderer {
       ..writeln('    return switch (j[$key]) {');
     for (final variant in schema.variants) {
       final model = types.type(TypeRefIR(variant.schema));
-      b.writeln('      ${DartNaming.stringLiteral(variant.wire)} => ${variant.dartName}($model.decode(j)),');
+      b.writeln('      ${DartText.stringLiteral(variant.wire)} => ${variant.dartName}($model.decode(j)),');
     }
 
     b
@@ -212,7 +212,7 @@ abstract final class ModelRenderer {
     final name = schema.dartName;
     final properties = schema.properties;
     final b = StringBuffer();
-    DartNaming.docLines(schema.description).forEach(b.writeln);
+    DartText.docLines(schema.description).forEach(b.writeln);
     b.writeln('final class $name {');
     if (properties.isEmpty) {
       b.writeln('  const $name();');
@@ -229,7 +229,7 @@ abstract final class ModelRenderer {
 
     for (final property in properties) {
       b.writeln();
-      for (final line in DartNaming.docLines(property.description)) {
+      for (final line in DartText.docLines(property.description)) {
         b.writeln('  $line');
       }
 
@@ -272,7 +272,7 @@ abstract final class ModelRenderer {
   }
 
   static String _encodeProperty(PropertyIR property, ModelTypes types) {
-    final key = DartNaming.stringLiteral(property.wireName);
+    final key = DartText.stringLiteral(property.wireName);
     final field = 'v.${property.dartName}';
     final name = property.dartName;
     final encoded = types.encode(property.type, 'x', name);
@@ -286,7 +286,7 @@ abstract final class ModelRenderer {
     // A write-only property is nullable in the model, which a response fills too; a request that leaves out one that
     // is required and not nullable fails here, rather than reaching the server without it.
     if (mandatory) {
-      final missing = 'throw ArgumentError.notNull(${DartNaming.stringLiteral(property.dartName)})';
+      final missing = 'throw ArgumentError.notNull(${DartText.stringLiteral(property.dartName)})';
       return '$key: switch ($field) { final x? => $encoded, null => $missing }';
     }
 
@@ -428,7 +428,7 @@ abstract final class ModelRenderer {
       if (c.exclusiveMinimum && c.minimum != null) 'exclusiveMinimum: true',
       if (c.exclusiveMaximum && c.maximum != null) 'exclusiveMaximum: true',
       if ((c.precision, c.scale) case (final precision?, final scale?)) ...['precision: $precision', 'scale: $scale'],
-      if (c.pattern != null) 'pattern: ${DartNaming.stringLiteral(c.pattern!)}',
+      if (c.pattern != null) 'pattern: ${DartText.stringLiteral(c.pattern!)}',
       if (_formats[c.format] case final format?) 'format: UiFieldFormat.$format',
     ];
   }

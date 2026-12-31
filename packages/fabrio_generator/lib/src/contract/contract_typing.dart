@@ -19,11 +19,11 @@ import 'contract_typing_schema.dart';
 /// descriptions, which win over those of OpenAPI (K3.2).
 ///
 /// A schema maps with the contract type or shape on the other side of its entry, whichever side it is on. A property
-/// of the schema maps with the contract property of the same name, or with the one its entry names: with the schema as
-/// the source, `note: {source: deliveryNote}` maps the schema's `deliveryNote` with `note`, also along a path into a
+/// of the schema maps with the contract property that its entry names, and with none when no entry names it, as equal
+/// names never correspond (M2.11): with the schema as the source, `note: {source: deliveryNote}` maps the schema's `deliveryNote` with `note`, also along a path into a
 /// child of the target (M2.10); with the schema as the target, it maps the schema's `note` with `deliveryNote`. When
 /// several entries map one schema, the first one in the contract names its contract type, and only the entries with
-/// that type rename its properties: an entry with another type, such as a projection, names the properties of that.
+/// that type name its properties: an entry with another type, such as a projection, names the properties of that.
 final class ContractTyping {
   final Contract contract;
   final ContractTypes _types;

@@ -32,8 +32,25 @@ locates a pointer by the caller. The stages themselves (frontend, IR, renderers)
 | `sources` | the OpenAPI sources the app calls, comma-separated | every OpenAPI source that is not deprecated |
 | `<source>.suffix` | appended to the type names of a source | required with several sources |
 | `<source>.basePath` | the path before the operation paths | the path of the source's first server |
+| `<source>.propertyNaming` | how a property gets its name in Dart: `camelCase`, `snake_case` or `original` | `camelCase` |
+| `<source>.nameMappings` | the Dart names of single properties, comma-separated, such as `$type=kind,first-name=givenName` | none |
 
 Options are generator configuration, outside the contract (K1.6).
+
+### The name of a property
+
+An OpenAPI document may use names that Dart does not have. `propertyNaming` decides what they become:
+
+| In the document | `camelCase` | `snake_case` | `original` |
+|---|---|---|---|
+| `first-name` | `firstName` | `first_name` | an error |
+| `address.city` | `addressCity` | `address_city` | an error |
+| `$type` | `dollarType` | `dollar_type` | `$type` |
+| `@id` | `atId` | `at_id` | an error |
+
+The default follows OpenAPI Generator for Kotlin, so that both generators of Fabrio give one name: a `.`, `-`, `/`, `:` or
+space separates two words, and another character gives its own name. A name in `nameMappings` wins over every strategy. A
+reserved name, such as `switch`, gets a `$` after it, and so does the second of two properties with one name.
 
 ## What it generates
 
@@ -59,6 +76,7 @@ For a source `api`, under the output directory:
 - `models/`: the models of a source (slice 1):
   - `schema_ir.dart`, `property_ir.dart`, `type_ir.dart`: `SchemaIR`, `PropertyIR` and `TypeIR`, each with its variants
     under its own prefix (`SchemaObjectIR`, `PropertyConstraintIR`, `TypeScalarIR`);
+  - `property_naming.dart`: the Dart name of a property, by the options of its source;
   - `schema_reader.dart`: the schemas of an OpenAPI document to models;
   - `model_renderer.dart` and `model_types.dart`: a model and its validation in Dart, and the Dart type, encoder and
     decoder of each property;

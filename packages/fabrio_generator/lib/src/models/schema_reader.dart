@@ -11,12 +11,14 @@
 
 import 'package:rialto_generator/rialto_generator.dart';
 
+import '../emit/dart_enum_naming.dart';
 import '../emit/dart_naming.dart';
 import '../pipeline/problem.dart';
 import '../contract/contract_terms.dart';
 import '../contract/contract_typing.dart';
 import 'schema_ir.dart';
 import 'property_ir.dart';
+import 'property_naming.dart';
 import 'type_ir.dart';
 
 /// A schema node of the document and where it is.
@@ -81,6 +83,9 @@ final class SchemaReader {
   /// Appended to every model name.
   final String suffix;
   final ContractTyping typing;
+
+  /// The Dart names of the properties.
+  final PropertyNames names;
   final Problems problems;
 
   final Map<String, SchemaIR> _schemas = {};
@@ -106,6 +111,7 @@ final class SchemaReader {
     required this.root,
     required this.suffix,
     required this.typing,
+    required this.names,
     required this.problems,
   });
 
@@ -263,10 +269,21 @@ final class SchemaReader {
       final value = _merged(declarations);
       final typed = _type(
         value,
-        '$base${DartNaming.pascal(wire)}',
+        '$base${names.typePart(wire)}',
         contractType: component ? typing.propertyType(key, wire) : null,
       );
-      var name = DartNaming.member(wire);
+      final field = names.field(wire);
+      if (field == null) {
+        problems.error(
+          message: 'the property "$wire" gives no name in Dart',
+          source: source,
+          pointer: declarations.last.pointer,
+          hint:
+              'name it in the option ${GeneratorOption.nameMappings(source)}, or choose another ${GeneratorOption.propertyNaming(source)}',
+        );
+      }
+
+      var name = field ?? DartNaming.member(wire);
       while (!used.add(name)) {
         name = '$name\$';
       }
@@ -523,7 +540,7 @@ final class SchemaReader {
         continue;
       }
 
-      final base = DartNaming.enumValue(value, extensible: extensible);
+      final base = DartEnumNaming.value(value, extensible: extensible);
       var name = base;
       for (var i = 2; !used.add(name); i++) {
         name = '$base$i';

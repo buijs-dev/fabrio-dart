@@ -12,6 +12,7 @@
 import 'package:rialto_generator/rialto_generator.dart';
 
 import '../emit/dart_naming.dart';
+import '../models/property_naming.dart';
 import '../models/schema_ir.dart';
 import '../models/schema_reader.dart';
 import '../pipeline/problem.dart';
@@ -65,11 +66,17 @@ final class ContractFrontendApi {
     }
 
     final root = loaded.document.root;
+    final naming = _naming();
+    final mappings = _nameMappings(root);
+    if (naming == null || mappings == null) {
+      return null;
+    }
+
     return ApiIR(
       source: source,
       suffix: suffix,
       basePath: options[GeneratorOption.basePath(source)] ?? _basePath(root),
-      schemas: _schemas(root, suffix),
+      schemas: _schemas(root, suffix, PropertyNames(naming: naming, mappings: mappings)),
     );
   }
 
@@ -125,14 +132,82 @@ final class ContractFrontendApi {
     return suffix;
   }
 
+  /// How the properties of the source get their names, or null when the option has another value.
+  PropertyNaming? _naming() {
+    final option = GeneratorOption.propertyNaming(source);
+    final value = options[option];
+    if (value == null) {
+      return PropertyNaming.camelCase;
+    }
+
+    for (final naming in PropertyNaming.values) {
+      if (naming.option == value) {
+        return naming;
+      }
+    }
+
+    problems.error(
+      message: 'the option $option has the unknown value "$value"',
+      pointer: _pointer,
+      hint: 'choose one of: ${PropertyNaming.values.map((naming) => naming.option).join(', ')}',
+    );
+    return null;
+  }
+
+  /// The Dart name of each property that the option names, or null when a pair has no two names, or names a property
+  /// that no schema of [root] has. The last `=` of a pair separates its names.
+  Map<String, String>? _nameMappings(JsonObject root) {
+    final option = GeneratorOption.nameMappings(source);
+    final pairs = (options[option] ?? '').split(',').map((pair) => pair.trim()).where((pair) => pair.isNotEmpty);
+    final known = pairs.isEmpty ? const <String>{} : root.values.expand(_propertyNames).toSet();
+    final names = <String, String>{};
+    for (final pair in pairs) {
+      final at = pair.lastIndexOf('=');
+      if (at < 1 || at == pair.length - 1) {
+        problems.error(
+          message: 'the option $option has "$pair", which is not of the form <name in the schema>=<name in Dart>',
+          pointer: _pointer,
+        );
+        return null;
+      }
+
+      final wire = pair.substring(0, at);
+      if (!known.contains(wire)) {
+        problems.error(
+          message: 'the option $option names "$wire", which is no property of a schema',
+          pointer: _pointer,
+        );
+        return null;
+      }
+
+      names[wire] = pair.substring(at + 1);
+    }
+
+    return names;
+  }
+
+  /// The names of the properties of every schema in [node], at any depth.
+  static Iterable<String> _propertyNames(Object? node) sync* {
+    if (node is List<Object?>) {
+      yield* node.expand(_propertyNames);
+    } else if (node is Map<String, Object?>) {
+      if (node[OpenApiKey.properties] case final Map<String, Object?> properties) {
+        yield* properties.keys;
+      }
+
+      yield* node.values.expand(_propertyNames);
+    }
+  }
+
   /// The models of the source, whose document has the root [root], with [suffix] after their names: the schemas that
-  /// `mappings` names, and those they refer to.
-  Map<String, SchemaIR> _schemas(JsonObject root, String suffix) {
+  /// `mappings` names, and those they refer to. [names] gives the names of their properties.
+  Map<String, SchemaIR> _schemas(JsonObject root, String suffix, PropertyNames names) {
     final reader = SchemaReader(
       source: source,
       root: root,
       suffix: suffix,
       typing: ContractTyping(contract, source),
+      names: names,
       problems: problems,
     );
     final sides = [

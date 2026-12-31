@@ -58,11 +58,8 @@ abstract final class DartNaming {
     'identical',
   };
 
-  /// The members that every generated enum already has.
-  static const _enumMembers = {'values', 'index', 'name', 'wire'};
-
-  /// The member that an extensible enum has besides, which is a class: whether a value is one this client knows.
-  static const _extensibleMembers = {'isKnown'};
+  /// A public name in Dart.
+  static final _public = RegExp(r'^[A-Za-z$][A-Za-z0-9_$]*$');
 
   /// Splits `create_match`, `createMatch`, `If-Match` and `HIGHER_WINS` into lower-case words.
   static List<String> words(String input) {
@@ -90,48 +87,23 @@ abstract final class DartNaming {
   /// The name of a member, such as a field or a parameter: camelCase, never reserved, never starting with a digit.
   static String member(String input) {
     final parts = words(input);
-    final camel = parts.isEmpty ? 'value' : parts.first + parts.skip(1).map(_capitalize).join();
-    final name = camel.startsWith(RegExp('[0-9]')) ? 'v$camel' : camel;
-    return _reserved.contains(name) ? '$name\$' : name;
+    return _member(parts.isEmpty ? '' : parts.first + parts.skip(1).map(_capitalize).join());
   }
 
-  /// The name of an enum value from its wire value; a URI gives its last path segment
-  /// (`https://errors.example.invalid/not-found` gives `notFound`). An [extensible] enum also has `isKnown`.
-  static String enumValue(
-    String wire, {
-    bool extensible = false,
-  }) {
-    final uri = Uri.tryParse(wire);
-    final segments = uri != null && uri.hasScheme ? uri.pathSegments.where((s) => s.isNotEmpty) : const <String>[];
-    final name = member(segments.isEmpty ? wire : segments.last);
-    final taken = _enumMembers.contains(name) || (extensible && _extensibleMembers.contains(name));
-    return taken ? '$name\$' : name;
-  }
+  /// The name of a member in snake_case, with the rules of [member].
+  static String snakeMember(String input) => _member(snake(input));
 
-  /// A Dart string literal of [value]: raw when it can be, so that a regular expression stays readable.
-  static String stringLiteral(String value) {
-    if (!value.contains(RegExp("['\n\r]"))) {
-      return value.contains(RegExp(r'[\\$]')) ? "r'$value'" : "'$value'";
-    }
+  /// [name] as the name of a member, not in another case: with a `$` when it is reserved, and null when Dart does not
+  /// allow it. A name that starts with `_` is private, so a constructor could not take it.
+  static String? kept(String name) => _public.hasMatch(name) ? _member(name) : null;
 
-    final escaped = value
-        .replaceAll(r'\', r'\\')
-        .replaceAll("'", r"\'")
-        .replaceAll(r'$', r'\$')
-        .replaceAll('\n', r'\n')
-        .replaceAll('\r', r'\r');
-    return "'$escaped'";
-  }
-
-  /// The lines of a `///` doc comment of [text]: trimmed, without blank lines at the end; none without text.
-  static List<String> docLines(String? text) {
-    if (text == null || text.trim().isEmpty) {
-      return const [];
-    }
-
-    return [
-      for (final line in text.trim().split('\n').map((line) => line.trimRight())) line.isEmpty ? '///' : '/// $line',
-    ];
+  static String _member(String name) {
+    final started = switch (name) {
+      '' => 'value',
+      _ when name.startsWith(RegExp('[0-9]')) => 'v$name',
+      _ => name,
+    };
+    return _reserved.contains(started) ? '$started\$' : started;
   }
 
   static String _capitalize(String word) => word[0].toUpperCase() + word.substring(1);

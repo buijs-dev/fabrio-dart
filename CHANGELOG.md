@@ -48,6 +48,8 @@ Towards 1.0.0, built in slices. This section holds slice 0, the foundation, and 
     `writeOnly`, also through an alias, an `allOf` of one part, a schema or null and a reference to a model, which
     also gives its nullability; a part of an `allOf` that declares an inherited property again adds a description
     or stricter bounds to it, and fails when it changes its type or gives another pattern; nullable and required properties, lists, sets and maps;
+  - the options `<source>.propertyNaming` (`camelCase`, `snake_case` or `original`) and `<source>.nameMappings` for the
+    names of properties; by default `address.city` is `addressCity` and `$type` is `dollarType`;
   - names that never clash with what the generated code declares itself, such as `isKnown` of an extensible enum,
     `identical` (`identical$`), a field `other` in `==` and an enum value `json` in `decode`, and wire names written
     out as they are, also with a line break;
@@ -57,7 +59,8 @@ Towards 1.0.0, built in slices. This section holds slice 0, the foundation, and 
     nullable and that the request leaves out;
   - the contract types of `mappings` type each property more exactly than OpenAPI: `decimal(p,s)`, `int64`,
     `offsetDateTime`, a description, the elements of `list<T>` and `set<T>` and the values of `map<K, V>`; each date and time is a type of `fabrio_core`, not text, a `DateTime` or a
-    `Duration`; a property renamed in the mapping is found under its wire name; a schema that
+    `Duration`; a property has the contract type that the mapping names for it (M2.11), under its wire name, and otherwise the type
+    of OpenAPI; a schema that
     several entries map has the contract type of the first; a property that a converter or authored code maps keeps
     the type of OpenAPI, which is what its wire holds;
   - without a mapping a `string` with `format: time-local` is a `LocalTime`, and one with `format: date-time-local` a
