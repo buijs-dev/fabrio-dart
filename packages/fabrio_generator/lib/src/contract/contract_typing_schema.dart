@@ -14,14 +14,14 @@ import 'package:rialto_generator/rialto_generator.dart';
 import 'contract_typing.dart';
 
 /// What the entries of `mappings` say of one schema of an OpenAPI source: the contract type or shape it maps with,
-/// the contract property of each of its properties that they rename, and which of them a converter or authored code
+/// the contract property that they name for each of its properties, and which of them a converter or authored code
 /// maps. See [ContractTyping].
 final class ContractTypingSchema {
   /// The contract type or shape that the first entry of the schema maps it with.
   final String target;
 
-  /// The contract property of each property that the entries rename, by the name of the property.
-  final Map<String, String> _renamed = {};
+  /// The contract property that the entries name for each property, by the name of the property.
+  final Map<String, String> _mapped = {};
 
   /// The contract properties that a converter or authored code maps (M3.7, M2.5): their wire type is not theirs.
   final Set<String> _converted = {};
@@ -48,16 +48,20 @@ final class ContractTypingSchema {
     return schemas;
   }
 
-  /// The contract property that the property [wire] of the schema maps with.
-  String contractProperty(String wire) => _renamed[wire] ?? wire;
+  /// The contract property that the property [wire] of the schema maps with, or null when no entry names one: equal
+  /// names never correspond (M2.11).
+  String? contractProperty(String wire) => _mapped[wire];
 
   /// Whether a converter or authored code maps the property [wire] of the schema, rather than it being the contract
   /// property as it is: the wire then has a type of its own, which the contract type does not make more precise.
   bool isConverted(String wire) => _converted.contains(contractProperty(wire));
 
   /// The contract property that the property [wire] of the schema maps with, resolved in [types]; null when the
-  /// contract type has no such property.
-  ContractTypesPath? resolve(ContractTypes types, String wire) => types.resolvePath(target, contractProperty(wire));
+  /// entries name none, or the contract type has no such property.
+  ContractTypesPath? resolve(ContractTypes types, String wire) => switch (contractProperty(wire)) {
+    null => null,
+    final path => types.resolvePath(target, path),
+  };
 
   /// The shape of [contract] that the schema maps with, or null when it maps with a contract type.
   Shape? shape(Contract contract) => switch (contract.shapes[target]) {
@@ -65,7 +69,7 @@ final class ContractTypingSchema {
     _ => null,
   };
 
-  /// Adds the renames of [mapping], which maps the schema with [mapped], when that is the contract type or shape of
+  /// Adds the names of [mapping], which maps the schema with [mapped], when that is the contract type or shape of
   /// the schema: an entry with another one, such as a projection, names the properties of that. The schema is the
   /// source of [mapping] when [schemaIsSource], else its target.
   void _add(
@@ -78,12 +82,13 @@ final class ContractTypingSchema {
     }
 
     for (final MapEntry(key: name, value: property) in mapping.properties.entries) {
+      // A `custom` key names the property of both sides.
       final path = switch (property.source) {
         MappingSourcePath(:final path) => path,
-        _ => null,
+        _ => property.custom ? name : null,
       };
       if (path != null) {
-        _renamed.addAll(schemaIsSource ? {path: name} : {name: path});
+        _mapped.addAll(schemaIsSource ? {path: name} : {name: path});
       }
 
       if (property.converter != null || property.custom) {

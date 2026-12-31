@@ -28,8 +28,26 @@ mappings:
     target: Parcel
     direction: toTarget
     properties:
+      id: {source: id}
+      label: {source: label}
+      weight: {source: weight}
+      big: {source: big}
       memo: {source: note}
-      status: {members: {new: new, done: done, isKnown: isKnown}, unknown: keep}
+      opensAt: {source: opensAt}
+      startsAt: {source: startsAt}
+      meetsAt: {source: meetsAt}
+      localAt: {source: localAt}
+      term: {source: term}
+      status: {source: status, members: {new: new, done: done, isKnown: isKnown}, unknown: keep}
+      weights: {source: weights}
+    ignore:
+      [
+        $kind,
+        count, bigText, price, ratio, fragile, sentOn, sentAt, lead, contact, site, link, photo, secret,
+        version, remark, either, tags, lines, matrix, attributes, free, freeToo, anything, size, outcome,
+        origin, backup, code, shape, dimensions, switch, kinds, due, pin, token, records, values, labels,
+        event, floor, credentials
+      ]
   - source: api#/components/schemas/Status
     target: Status
     direction: toTarget

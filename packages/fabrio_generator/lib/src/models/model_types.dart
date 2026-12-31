@@ -12,7 +12,7 @@
 import 'schema_ir.dart';
 import 'property_ir.dart';
 import 'type_ir.dart';
-import '../emit/dart_naming.dart';
+import '../emit/dart_text.dart';
 
 /// Turns the types of the IR into Dart types, and into the expressions that encode and decode them (D1.3). Every
 /// scalar keeps its exact value (K2.1): an `int64` decodes with a range check on the web, a `decimal` is a `Decimal`,
@@ -137,7 +137,7 @@ final class ModelTypes {
   /// Decodes [property] of the JSON object in the variable `j`: there and not null, there or null, or optional. A
   /// `json` value may be null whatever the schema says, as null is a JSON value: a required one only has to be there.
   String decodeProperty(PropertyIR property) {
-    final key = DartNaming.stringLiteral(property.wireName);
+    final key = DartText.stringLiteral(property.wireName);
     if (_isJson(property.type)) {
       return property.required ? 'Json.nested(j, $key, Json.anyValue)' : 'Json.anyValue(j[$key])';
     }
@@ -234,7 +234,7 @@ final class _Encoding {
   String get element => 'e$depth';
 
   /// The name of [field] as a Dart string literal, for a failure that names it.
-  String get fieldLiteral => DartNaming.stringLiteral(field);
+  String get fieldLiteral => DartText.stringLiteral(field);
 
   /// The [expression] of an element of this one, of the same field.
   _Encoding deeper(String expression) => _Encoding(expression, field, depth + 1);

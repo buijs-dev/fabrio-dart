@@ -146,6 +146,12 @@ abstract final class GeneratorOption {
 
   /// The path before the operation paths of a source: `<source>.basePath`.
   static String basePath(String source) => '$source.basePath';
+
+  /// How a property of a schema gets its name: `<source>.propertyNaming`.
+  static String propertyNaming(String source) => '$source.propertyNaming';
+
+  /// The names of single properties, `<name in the schema>=<name in Dart>`, comma-separated: `<source>.nameMappings`.
+  static String nameMappings(String source) => '$source.nameMappings';
 }
 
 /// The name of a client whose contract has no `info.name`.
