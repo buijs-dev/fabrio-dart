@@ -13,7 +13,7 @@ slices:
     status: done
     summary: "the models of each OpenAPI source, typed by the contract through `mappings`, and `fabrio_core`"
   "2":
-    status: planned
+    status: in-progress
     summary: "the HTTP client, error handling"
   "4":
     status: planned

@@ -27,7 +27,7 @@ The guide is in [docs/README.md](docs/README.md); the changes are in the [CHANGE
 
 | Slice | Profile | Fabrio Dart | State |
 |---|---|---|---|
-| 0 | Fundament: core, contract | the workspace; the contract frontend and the IR of the generator, at the level of the contract format | done |
+| 0 | Foundation: core, contract | the workspace; the contract frontend and the IR of the generator, at the level of the contract format | done |
 | 1 | Domain and mapping | the models of each OpenAPI source, typed by the contract through `mappings`; `fabrio_core` | this slice |
 | 2 | REST and errors | the HTTP client, error handling | planned |
 | 3 | Persistence | — | — |
